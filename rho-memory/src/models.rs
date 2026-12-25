@@ -1,5 +1,5 @@
 //! Document model stored in the knowledge base.
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -19,9 +19,9 @@ pub struct Document {
     /// Arbitrary structured metadata.
     pub metadata: Option<serde_json::Value>,
     /// Creation timestamp.
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     /// Last modification timestamp.
-    pub updated_at: DateTime<Utc>,
+    pub updated_at: Timestamp,
 }
 
 /// A search hit returned by [`Memory::search`](crate::Memory::search).
@@ -72,5 +72,5 @@ pub struct Stats {
     /// Database file size in bytes.
     pub database_size_bytes: i64,
     /// Last time any document was updated.
-    pub last_updated: DateTime<Utc>,
+    pub last_updated: Timestamp,
 }

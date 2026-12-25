@@ -183,7 +183,7 @@ impl MemoryTool {
             "<memory id=\"{}\" title=\"{}\" created_at=\"{}\" content_hash=\"{}\">\n  tags: {}\n</memory>",
             doc.id,
             escape_attr(&doc.title),
-            doc.created_at.to_rfc3339(),
+            doc.created_at,
             doc.content_hash,
             doc.tags
                 .iter()
@@ -227,7 +227,7 @@ impl MemoryTool {
                 "<memory id=\"{}\" title=\"{}\" updated_at=\"{}\">\n  tags: {}\n  content: {}\n</memory>",
                 doc.id,
                 escape_attr(&doc.title),
-                doc.updated_at.to_rfc3339(),
+                doc.updated_at,
                 doc.tags.iter().map(String::as_str).collect::<Vec<_>>().join(", "),
                 truncate_content(&doc.content, 500),
             ));
@@ -263,8 +263,8 @@ impl MemoryTool {
             "<memory id=\"{}\" title=\"{}\" created_at=\"{}\" updated_at=\"{}\" content_hash=\"{}\">\n  tags: {}\n  content: {}\n</memory>",
             doc.id,
             escape_attr(&doc.title),
-            doc.created_at.to_rfc3339(),
-            doc.updated_at.to_rfc3339(),
+            doc.created_at,
+            doc.updated_at,
             doc.content_hash,
             doc.tags
                 .iter()
@@ -314,7 +314,7 @@ impl MemoryTool {
             "<memory id=\"{}\" title=\"{}\" updated_at=\"{}\">\n  tags: {}\n</memory>",
             doc.id,
             escape_attr(&doc.title),
-            doc.updated_at.to_rfc3339(),
+            doc.updated_at,
             doc.tags
                 .iter()
                 .map(String::as_str)
@@ -367,7 +367,7 @@ impl MemoryTool {
                 "<memory id=\"{}\" title=\"{}\" updated_at=\"{}\">\n  tags: {}\n  content: {}\n</memory>",
                 doc.id,
                 escape_attr(&doc.title),
-                doc.updated_at.to_rfc3339(),
+                doc.updated_at,
                 doc.tags.iter().map(String::as_str).collect::<Vec<_>>().join(", "),
                 truncate_content(&doc.content, 200),
             ));

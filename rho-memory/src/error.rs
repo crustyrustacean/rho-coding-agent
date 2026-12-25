@@ -19,7 +19,7 @@ pub enum Error {
 
     /// A date/time parsing error.
     #[error("timestamp parse error: {0}")]
-    Timestamp(#[from] chrono::ParseError),
+    Timestamp(#[from] jiff::Error),
 
     /// An I/O error.
     #[error("io error: {0}")]

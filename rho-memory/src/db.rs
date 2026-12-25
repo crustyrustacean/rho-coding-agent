@@ -2,7 +2,7 @@
 
 use crate::error::Error;
 use crate::models::{Document, Stats, UpdateRequest};
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use sha2::{Digest, Sha256};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::{Row, SqlitePool};
@@ -13,6 +13,14 @@ use uuid::Uuid;
 pub struct Database {
     /// The connection pool.
     pool: SqlitePool,
+}
+
+/// SQLite orders these columns as text. Keep the old +00:00 suffix:
+/// a bare Z would sort whole seconds after their fractional successors.
+fn database_now() -> String {
+    Timestamp::now()
+        .display_with_offset(jiff::tz::Offset::UTC)
+        .to_string()
 }
 
 impl Database {
@@ -98,7 +106,7 @@ impl Database {
         }
 
         let id = Uuid::new_v4().to_string();
-        let now = Utc::now().to_rfc3339();
+        let now = database_now();
         let tags_json = serde_json::to_string(tags)?;
         let metadata_json = metadata.map(serde_json::to_string).transpose()?;
 
@@ -155,7 +163,7 @@ impl Database {
             existing.content_hash.clone()
         };
 
-        let now = Utc::now().to_rfc3339();
+        let now = database_now();
         let tags_json = serde_json::to_string(new_tags)?;
         let metadata_json = new_metadata.map(serde_json::to_string).transpose()?;
 
@@ -185,7 +193,7 @@ impl Database {
     pub async fn delete_document(&self, id: &Uuid) -> Result<bool, Error> {
         let result =
             sqlx::query("UPDATE documents SET is_deleted = 1, updated_at = ?1 WHERE id = ?2")
-                .bind(Utc::now().to_rfc3339())
+                .bind(database_now())
                 .bind(id.to_string())
                 .execute(&self.pool)
                 .await?;
@@ -276,8 +284,8 @@ impl Database {
                 let tags: Vec<String> = serde_json::from_str(&tags_str).unwrap_or_default();
                 let metadata: Option<serde_json::Value> =
                     metadata_str.and_then(|s| serde_json::from_str(&s).ok());
-                let created_at = DateTime::parse_from_rfc3339(&created_str)?.with_timezone(&Utc);
-                let updated_at = DateTime::parse_from_rfc3339(&updated_str)?.with_timezone(&Utc);
+                let created_at = created_str.parse::<Timestamp>()?;
+                let updated_at = updated_str.parse::<Timestamp>()?;
 
                 Ok(Document {
                     id: Uuid::parse_str(&id).map_err(|e| Error::Input(e.to_string()))?,
@@ -329,23 +337,20 @@ impl Database {
         .fetch_one(&self.pool)
         .await?;
 
-        let last_updated: Option<DateTime<Utc>> = match sqlx::query_scalar::<_, Option<String>>(
+        let last_updated = sqlx::query_scalar::<_, Option<String>>(
             "SELECT MAX(updated_at) FROM documents WHERE is_deleted = 0",
         )
-        .fetch_optional(&self.pool)
+        .fetch_one(&self.pool)
         .await?
-        {
-            Some(Some(updated_str)) => {
-                Some(DateTime::parse_from_rfc3339(&updated_str)?.with_timezone(&Utc))
-            }
-            _ => Some(Utc::now()),
-        };
+        .map(|s| s.parse::<Timestamp>())
+        .transpose()?
+        .unwrap_or_else(Timestamp::now);
 
         Ok(Stats {
             total_documents,
             total_links,
             database_size_bytes: db_size,
-            last_updated: last_updated.unwrap_or_else(Utc::now),
+            last_updated,
         })
     }
 
@@ -375,8 +380,8 @@ impl Database {
         let tags: Vec<String> = serde_json::from_str(&tags_str).unwrap_or_default();
         let metadata: Option<serde_json::Value> =
             metadata_str.and_then(|s| serde_json::from_str(&s).ok());
-        let created_at = DateTime::parse_from_rfc3339(&created_str)?.with_timezone(&Utc);
-        let updated_at = DateTime::parse_from_rfc3339(&updated_str)?.with_timezone(&Utc);
+        let created_at = created_str.parse::<Timestamp>()?;
+        let updated_at = updated_str.parse::<Timestamp>()?;
 
         Ok(Some(Document {
             id: Uuid::parse_str(&id).map_err(|e| Error::Input(e.to_string()))?,
@@ -419,5 +424,37 @@ mod hex {
             let _ = write!(s, "{b:02x}");
         }
         s
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn legacy_timestamps_survive_reads_lists_stats_and_json() -> Result<(), Error> {
+        let db = Database::in_memory().await?;
+        let doc = db.create_document("old", "legacy", &[], None).await?;
+        let legacy = "2001-12-01T01:02:03.123456789+00:00";
+        sqlx::query("UPDATE documents SET created_at = ?1, updated_at = ?1")
+            .bind(legacy)
+            .execute(&db.pool)
+            .await?;
+        let loaded = db.get_document(&doc.id).await?.unwrap();
+        assert_eq!(
+            loaded.created_at.to_string(),
+            "2001-12-01T01:02:03.123456789Z"
+        );
+        assert_eq!(db.list_documents(1, 0).await?.0[0], loaded);
+        assert_eq!(db.get_stats().await?.last_updated, loaded.updated_at);
+        let json = serde_json::to_string(&loaded)?;
+        assert_eq!(serde_json::from_str::<Document>(&json)?, loaded);
+        let newer = db.create_document("new", "current", &[], None).await?;
+        let stored: String = sqlx::query_scalar("SELECT MAX(updated_at) FROM documents")
+            .fetch_one(&db.pool)
+            .await?;
+        assert!(stored.ends_with("+00:00"));
+        assert_eq!(db.get_stats().await?.last_updated, newer.updated_at);
+        Ok(())
     }
 }
