@@ -3250,6 +3250,85 @@ mod tests {
         assert_eq!(app.agent.session().cursor_id(), original);
     }
 
+    /// Exercise the branch lifecycle across transport EOF and a fresh app.
+    /// Pins and mechanical compaction are configured directly in the engine.
+    #[tokio::test]
+    async fn branch_lifecycle_survives_eof_and_resume() {
+        use rho_core::{EntryPayload, EntryResolution, MechanicalCompactionStrategy};
+
+        let (dir, _) = rho_test_helpers::tempdir_with_sandbox();
+        let path = dir.path().join("lifecycle.jsonl");
+        let mut app = branch_fixture(&path);
+        let a = app.agent.session().cursor_id().to_string();
+        let first = app
+            .agent
+            .session_mut()
+            .append_user_message("shared requirements");
+        let second = app.agent.session_mut().append_user_message("shared design");
+        let fork = branch_request(&mut app, "fork", json!({})).await;
+        let b = fork["result"]["cursorId"].as_str().unwrap();
+        let name = json!({"cursorId":b,"name":"experiment"});
+        let named = branch_request(&mut app, "nameBranch", name).await;
+        assert_eq!(named["result"]["name"], "experiment");
+        app.agent.session_mut().pin_entry(&first).unwrap();
+        let work = app.agent.session_mut().append_user_message("baseline only");
+
+        let to_b = json!({"cursorId":b});
+        let switched = branch_request(&mut app, "switchBranch", to_b.clone()).await;
+        assert_eq!(switched["result"]["cursorId"], b);
+        let branch = app.agent.session_mut();
+        assert_eq!(branch.resolution_of(&first), EntryResolution::Full);
+        branch.pin_entry(&second).unwrap();
+        let summary = branch
+            .compact_older_than(1, &MechanicalCompactionStrategy::new())
+            .await
+            .unwrap();
+        let payload = branch.entry(&summary).unwrap().payload;
+        assert!(matches!(payload, EntryPayload::Compaction { .. }));
+        let compacted = EntryResolution::Compacted {
+            into: summary.clone(),
+        };
+        assert_eq!(branch.resolution_of(&first), compacted);
+
+        let back = branch_request(&mut app, "switchBranch", json!({"cursorId":a})).await;
+        assert_eq!(back["result"]["cursorId"], a);
+        let baseline = app.agent.session();
+        assert_eq!(baseline.leaf(), Some(work.clone()));
+        assert_eq!(baseline.resolution_of(&first), EntryResolution::Pinned);
+        assert_eq!(baseline.resolution_of(&second), EntryResolution::Full);
+        // No further prompt or manual flush. The transport immediately returns EOF.
+        run_rpc_on(app, Arc::new(RecordingTransport::default()))
+            .await
+            .unwrap();
+
+        let mut fresh = test_app(MockChatClient::new(vec![]), echo_registry());
+        let resumed = branch_request(&mut fresh, "resumeSession", json!({"path":path})).await;
+        assert!(resumed.get("result").is_some(), "{resumed}");
+        let listed = branch_request(&mut fresh, "listBranches", json!({})).await;
+        let baseline = fresh.agent.session();
+        let end = baseline.leaf().unwrap();
+        let marker = baseline.entry(&end).unwrap();
+        assert!(matches!(marker.payload, EntryPayload::SessionEnded { .. }));
+        assert_eq!(marker.parent_id, Some(work));
+        assert_eq!(
+            listed["result"]["branches"],
+            json!([
+                {"cursorId":a, "name":"baseline", "active":true, "leaf":end.to_string()},
+                {"cursorId":b, "name":"experiment", "active":false, "leaf":summary.to_string()}
+            ])
+        );
+        assert_eq!(baseline.resolution_of(&first), EntryResolution::Pinned);
+        assert_eq!(baseline.resolution_of(&second), EntryResolution::Full);
+
+        let switched = branch_request(&mut fresh, "switchBranch", to_b).await;
+        assert_eq!(switched["result"]["cursorId"], b);
+        let branch = fresh.agent.session();
+        assert_eq!(branch.leaf(), Some(summary.clone()));
+        assert_eq!(branch.resolution_of(&first), compacted);
+        assert_eq!(branch.resolution_of(&second), EntryResolution::Pinned);
+        assert_eq!(branch.entry(&summary).unwrap().payload, payload);
+    }
+
     /// M02: EOF immediately after a switch must preserve the active branch.
     #[tokio::test]
     async fn resume_restores_last_branch_without_another_prompt() {
