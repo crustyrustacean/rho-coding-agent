@@ -58,6 +58,8 @@ pub fn with_api_usage(
     usage: &ApiUsage,
 ) -> GetSessionStatsResult {
     result.api_usage = rho_protocol::ApiUsageWire {
+        history_incomplete: usage.history_incomplete,
+        unpriced_requests: usage.unpriced_requests,
         total_input_tokens: usage.total_input_tokens,
         total_output_tokens: usage.total_output_tokens,
         total_cached_tokens: usage.total_cached_tokens,

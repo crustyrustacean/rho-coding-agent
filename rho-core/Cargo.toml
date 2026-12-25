@@ -33,4 +33,5 @@ tokio-util = "0.7"
 toml.workspace = true
 tracing = "0.1"
 url = "2"
-uuid = { version = "1", features = ["v4"] }
+uuid.workspace = true
+jiff = { version = "1", features = ["serde"] }

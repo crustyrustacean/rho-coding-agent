@@ -1358,3 +1358,72 @@ async fn compacted_branch_does_not_leak_into_other_branch() {
     });
     assert!(has_cherry, "branch B user message should appear in path");
 }
+
+#[tokio::test]
+async fn usage_records_provider_model_and_price_origin() {
+    use rho_core::session::persist::{JsonlLine, SESSION_FORMAT_VERSION};
+    use rho_test_helpers::TestProvider;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("provider.jsonl");
+    let header = serde_json::json!({"type":"Header", "version": SESSION_FORMAT_VERSION, "id":"ledger01", "cwd":"/tmp", "created_at_secs":1, "parent_session":null});
+    std::fs::write(
+        &path,
+        format!(
+            "{header}
+"
+        ),
+    )
+    .unwrap();
+    let mut session = Session::open(&path).unwrap();
+    session.set_model(rho_ai::DEFAULT_MODEL_ID);
+    let mut providers = rho_core::ProviderRegistry::new();
+    let turns = [Some(0.07), None]
+        .into_iter()
+        .map(|cost| {
+            vec![
+                rho_ai::StreamEvent::Text("done".to_owned()),
+                rho_ai::StreamEvent::Done {
+                    reason: rho_ai::StopReason::EndTurn,
+                    usage: rho_ai::StreamUsage {
+                        cost,
+                        ..rho_ai::StreamUsage::new(100, 50)
+                    },
+                },
+            ]
+        })
+        .collect();
+    providers.add(Box::new(TestProvider::new(
+        "relay",
+        MockChatClient::new(turns),
+    )));
+    let mut agent = rho_core::Agent::builder()
+        .ephemeral()
+        .model("test-model")
+        .providers(providers)
+        .build()
+        .unwrap();
+    *agent.session_mut() = session;
+    agent.run("one").await.unwrap();
+    agent.run("two").await.unwrap();
+    let rows: Vec<_> = std::fs::read_to_string(&path)
+        .unwrap()
+        .lines()
+        .filter_map(
+            |line| match serde_json::from_str::<JsonlLine>(line).unwrap() {
+                JsonlLine::Usage(row) => Some(row),
+                _ => None,
+            },
+        )
+        .collect();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].provider.as_deref(), Some("relay"));
+    assert_eq!(rows[0].model, rho_ai::DEFAULT_MODEL_ID);
+    assert_eq!(
+        rows[0].cost_source,
+        rho_core::session::log::CostSource::Provider
+    );
+    assert_eq!(
+        rows[1].cost_source,
+        rho_core::session::log::CostSource::Catalog
+    );
+}

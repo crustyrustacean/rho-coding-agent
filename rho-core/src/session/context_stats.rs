@@ -89,7 +89,11 @@ pub struct ApiUsage {
     /// Total input tokens served from a prompt cache (subset of
     /// `total_input_tokens`). Accumulated for visibility into cache savings.
     pub total_cached_tokens: u64,
-    /// Cumulative cost in USD, if the provider reports it.
+    /// Older history may predate accounting or end in a torn record.
+    pub history_incomplete: bool,
+    /// Count of recorded requests without a price (distinct from free).
+    pub unpriced_requests: u32,
+    /// Known USD subtotal, including estimates made at request time.
     pub total_cost: f64,
     /// Number of LLM requests made.
     pub request_count: u32,
@@ -103,6 +107,8 @@ impl ApiUsage {
         self.total_cached_tokens += usage.cached_tokens;
         if let Some(cost) = usage.cost {
             self.total_cost += cost;
+        } else {
+            self.unpriced_requests += 1;
         }
         self.request_count += 1;
     }

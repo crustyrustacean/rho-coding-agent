@@ -717,6 +717,8 @@ enum State {
 /// Takes the stable [`LoopParams`] and adds per-invocation mutable state
 /// (session, repetition tracking, iteration count).
 struct LoopContext<'a> {
+    /// Actual configured route, not the vendor prefix in the model id.
+    provider: Option<&'a str>,
     /// The conversation cursor (tree-shaped view over a shared log).
     session: &'a mut Cursor,
     /// Stable context (client, registry, config, cancel, gate, observer).
@@ -786,7 +788,7 @@ impl LoopContext<'_> {
         // delta. `send_with_retry` → `route_response` accumulates into the
         // session, so the difference is this iteration's contribution
         // (including any retries within the iteration).
-        let usage_before = self.session.api_usage().clone();
+        let usage_before = self.session.api_usage();
 
         let response = self.send_with_retry().await?;
         self.iterations += 1;
@@ -1491,7 +1493,7 @@ impl LoopContext<'_> {
         debug!("Stream ended with {} events", events.len());
 
         let acc = rho_ai::StreamEvent::accumulate(&events);
-        route_response(&acc, self.session)
+        route_response_from(&acc, self.session, self.provider)
     }
 }
 
@@ -1515,14 +1517,25 @@ pub async fn run_loop(
     message: &str,
     params: &LoopParams<'_>,
 ) -> Result<AgentResult> {
+    run_loop_from(session, message, params, None).await
+}
+
+/// Agent-backed callers know the provider; standalone clients need not have one.
+pub(crate) async fn run_loop_from(
+    session: &mut Cursor,
+    message: &str,
+    params: &LoopParams<'_>,
+    provider: Option<&str>,
+) -> Result<AgentResult> {
     info!("run_loop called with message: {}", message);
     let start = std::time::Instant::now();
-    let usage_before = session.api_usage().clone();
+    let usage_before = session.api_usage();
     let collector = CollectingObserver::new();
 
     session.append_user_message(message);
 
     let mut ctx = LoopContext {
+        provider,
         session,
         params,
         repetition_counts: HashMap::new(),
@@ -1913,7 +1926,17 @@ pub(crate) fn route_response(
     acc: &rho_ai::AccumulatedResponse,
     session: &mut Cursor,
 ) -> Result<AssistantResponse> {
+    route_response_from(acc, session, None)
+}
+
+/// Attribute usage before routing the reply, even when there is no text.
+fn route_response_from(
+    acc: &rho_ai::AccumulatedResponse,
+    session: &mut Cursor,
+    provider: Option<&str>,
+) -> Result<AssistantResponse> {
     use crate::message::ContentBlock;
+    use crate::session::log::CostSource;
 
     // Accumulate token usage from this response.
     //
@@ -1927,14 +1950,18 @@ pub(crate) fn route_response(
     // (negatively-priced router models) yield `None`, which surfaces
     // downstream as "cost n/a" rather than a misleading $0.00.
     let mut usage = acc.usage.clone();
-    if usage.cost.is_none() {
-        if let Some(user_model) = session.user_models.iter().find(|m| m.id == session.model) {
-            usage.cost = user_model.cost_for(&usage);
-        } else if let Some(model) = rho_ai::Catalog::resolve(None, &session.model) {
-            usage.cost = model.cost_for(&usage);
-        }
-    }
-    session.accumulate_usage(&usage);
+    let source = if usage.cost.is_some() {
+        CostSource::Provider
+    } else if let Some(model) = session.user_models.iter().find(|m| m.id == session.model) {
+        usage.cost = model.cost_for(&usage);
+        CostSource::User
+    } else if let Some(model) = rho_ai::Catalog::resolve(None, &session.model) {
+        usage.cost = model.cost_for(&usage);
+        CostSource::Catalog
+    } else {
+        CostSource::Unknown
+    };
+    session.record_usage(&usage, provider, source);
 
     let finish = crate::response::FinishReason::from(acc.stop_reason.clone());
 

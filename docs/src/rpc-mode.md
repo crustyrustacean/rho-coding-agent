@@ -122,6 +122,10 @@ RPC mode supports the same session options:
 - `--continue` / `-c` — resume the most recent session
 - `--session <path>` — resume a specific session file
 
+`getSessionStats.apiUsage` counts recorded requests once across all branches, not just the active context. `totalCost` is the known USD subtotal (provider charges or estimates at request time). `historyIncomplete` warns of missing history, including sessions started before format v3. `unpricedRequests` counts recorded requests without a price; free requests do not increment it. A new session starts from zero. Older clients may not display these indicators.
+
+New session files use JSONL v3. Resuming a v1/v2 file preserves its original header and appends `Usage` records as requests complete. Older builds may not read files containing those records; back up sessions before downgrading.
+
 Use `getSessionStats` to monitor context usage and `compact` to free space when the context fills up.
 
 ## Branch management

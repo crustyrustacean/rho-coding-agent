@@ -878,7 +878,7 @@ async fn handle_set_model(
 async fn handle_get_session_stats(app: &App, id: &Value, transport: &dyn Transport) {
     let stats = app.agent.session().context_stats();
     let usage = app.agent.session().api_usage();
-    let result = with_api_usage(session_stats_wire(&stats), usage);
+    let result = with_api_usage(session_stats_wire(&stats), &usage);
     send(transport, &success_response(id, result)).await;
 }
 
@@ -2314,6 +2314,56 @@ mod tests {
 
         let resp = &responses(&events)[0];
         assert!(resp["result"]["models"].as_array().is_some());
+    }
+
+    #[tokio::test]
+    async fn resumed_usage_reports_partial_history_and_unpriced_requests() {
+        let (dir, _) = rho_test_helpers::tempdir_with_sandbox();
+        let path = dir.path().join("old.jsonl");
+        let header = serde_json::json!({"type":"Header","version":2,"id":"legacy01","cwd":".","created_at_secs":1,"parent_session":null});
+        std::fs::write(
+            &path,
+            format!(
+                "{header}
+"
+            ),
+        )
+        .unwrap();
+        let mut session = Session::open(&path).unwrap();
+        session.accumulate_usage(
+            &rho_ai::StreamUsage::new(100, 25)
+                .with_cached(30)
+                .with_cost(0.25),
+        );
+        session.accumulate_usage(&rho_ai::StreamUsage::new(10, 5));
+        session.flush().unwrap();
+        drop(session);
+        let resume = serde_json::json!({"jsonrpc":"2.0","id":1,"method":"resumeSession","params":{"path":path}}).to_string();
+        let stats = r#"{"jsonrpc":"2.0","method":"getSessionStats","id":2}"#;
+        let events = rpc_run(
+            MockChatClient::new(vec![]),
+            echo_registry(),
+            &[
+                &resume,
+                stats,
+                r#"{"jsonrpc":"2.0","method":"newSession","id":3}"#,
+                r#"{"jsonrpc":"2.0","method":"getSessionStats","id":4}"#,
+            ],
+        )
+        .await;
+        let replies = responses(&events);
+        let usage = &replies[1]["result"]["apiUsage"];
+        assert_eq!(usage["requestCount"], 2);
+        assert_eq!(usage["totalInputTokens"], 110);
+        assert_eq!(usage["totalOutputTokens"], 30);
+        assert_eq!(usage["totalCachedTokens"], 30);
+        assert_eq!(usage["totalCost"], 0.25);
+        assert_eq!(usage["historyIncomplete"], true);
+        assert_eq!(usage["unpricedRequests"], 1);
+        let fresh = &replies[3]["result"]["apiUsage"];
+        assert_eq!(fresh["requestCount"], 0);
+        assert_eq!(fresh["historyIncomplete"], false);
+        assert_eq!(fresh["unpricedRequests"], 0);
     }
 
     #[tokio::test]

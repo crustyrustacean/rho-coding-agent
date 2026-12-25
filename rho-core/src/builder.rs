@@ -25,7 +25,7 @@ use crate::{
     LoopParams, MechanicalCompactionStrategy, ModelInfo, NopObserver, OpenAiCompatibleProvider,
     Provider, ProviderRegistry, Redactor, RhoConfig, SandboxRoot, Session, SteeringSource,
     TokenBudget, ToolDefinition, ToolRegistry, compose_full_system_prompt, find_latest_session,
-    format_suggestions, fuzzy_match, run_loop,
+    format_suggestions, fuzzy_match,
 };
 use async_trait::async_trait;
 use rho_ai::catalog::{Catalog, Model};
@@ -206,7 +206,8 @@ impl Agent {
             compaction_client,
             steering: inputs.steering,
         };
-        run_loop(&mut self.session, prompt, &params).await
+        let provider = self.active_provider().name().to_owned();
+        crate::agent::run_loop_from(&mut self.session, prompt, &params, Some(&provider)).await
     }
 
     /// Run one turn with headless defaults: a no-op observer, an

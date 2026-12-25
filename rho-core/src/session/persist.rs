@@ -1,8 +1,8 @@
 //! JSONL persistence for session trees.
 //!
 //! Sessions persist to append-only JSONL files. The first line is a `Header`;
-//! every subsequent line is a tagged record — an `Entry`, or (format v2+) a
-//! `Resolution` change against an already-written entry:
+//! subsequent records are `Entry`, `Cursor`, `Resolution`, or `Usage`.
+//! Only entries become conversation nodes. Example (abbreviated):
 //!
 //! ```text
 //! {"type":"Header",...}
@@ -28,9 +28,8 @@
 //!
 //! # Format versions
 //!
-//! v1 carries resolution inside the `Entry` line. v2 (current,
-//! [`SESSION_FORMAT_VERSION`]) adds the `Resolution` line so changes to
-//! already-flushed entries survive a restart. v1 files remain readable;
+//! v1 stores inline resolution, v2 adds `Resolution`, v3 adds `Usage`.
+//! Older headers stay intact so missing accounting history remains explicit;
 //! files newer than this build understands are rejected rather than misread.
 //!
 //! # Crash safety
@@ -58,23 +57,8 @@ use tracing::{debug, warn};
 
 /// A single line in a JSONL session file.
 ///
-/// Every line is a `JsonlEntry` — this wraps [`Entry`] directly. The JSONL
-/// file is simply one JSON-serialised `Entry` per line. The session header
-/// and leaf position are reconstructed from the entries themselves:
-///
-/// - The **leaf** is determined by the last `LeafMoved` entry (if any), or
-///   otherwise by the last entry in the file (the one with the greatest
-///   timestamp among entries that have no child pointing to them).
-/// - The **session header** is stored as the first line of the file using
-///   a special `JsonlLine::Header` variant. This allows reconstruction of
-///   `SessionId`, `version`, `created_at`, and `cwd` without needing a
-///   separate metadata file.
-///
-/// # Design note
-///
-/// The header line is *not* an `Entry` — it's session-level metadata that
-/// doesn't belong in the tree. It's always the first line. All subsequent
-/// lines are entries.
+/// A header precedes the entries and append-only metadata. Usage belongs to
+/// the whole session and never affects a cursor's leaf or model context.
 //
 // `Entry` is a session-tree node that intentionally carries rich inline
 // payloads (a full `CompactionSummary`, message content blocks, etc.), so the
@@ -94,6 +78,8 @@ pub enum JsonlLine {
         cwd: String,
         parent_session: Option<String>,
     },
+    /// One completed inference, independent of the conversation tree.
+    Usage(super::log::UsageRecord),
     /// A session tree entry.
     Entry(Entry),
     /// A resolution change applied to an existing entry, by one cursor.
@@ -277,7 +263,8 @@ impl PendingCursors {
 /// v2 adds the `JsonlLine::Resolution` variant so resolution changes to
 /// already-flushed entries survive a restart. v1 files carry resolution
 /// inside the `Entry` line and are still accepted.
-pub const SESSION_FORMAT_VERSION: u32 = 2;
+/// v3 adds a session-wide request ledger. Older totals are partial.
+pub const SESSION_FORMAT_VERSION: u32 = 3;
 
 /// Highest on-disk format version this build can read.
 pub const MAX_SUPPORTED_SESSION_VERSION: u32 = SESSION_FORMAT_VERSION;
@@ -571,7 +558,7 @@ pub fn open_session(path: &Path) -> Result<Cursor> {
         parse_header_line(&header_line, path)?;
 
     // Reject formats newer than this build understands rather than silently
-    // misreading them. v1 and v2 are both accepted.
+    // misreading them. Earlier headers imply incomplete accounting.
     if version > MAX_SUPPORTED_SESSION_VERSION {
         return Err(SessionError::Persistence(format!(
             "session file {} has unsupported format version {version} (this build supports up to {MAX_SUPPORTED_SESSION_VERSION})",
@@ -609,7 +596,10 @@ pub fn open_session(path: &Path) -> Result<Cursor> {
         resolution_changes,
         legacy_resolutions,
         cursor_states,
+        usage,
+        torn_tail,
     } = parse_body_lines(path, &raw_lines)?;
+    let ledger = super::log::UsageLedger::replay(usage, version < 3 || torn_tail)?;
 
     // Fold the `Cursor` lines into a roster, last line per cursor id winning.
     let mut roster: Vec<CursorState> = Vec::new();
@@ -672,6 +662,7 @@ pub fn open_session(path: &Path) -> Result<Cursor> {
         },
     );
 
+    session.with_log_mut(|log| log.usage = ledger);
     debug!(
         path = %path.display(),
         entries = entry_count,
@@ -707,7 +698,9 @@ pub fn flush_session(session: &mut Cursor) -> Result<()> {
     let pending_resolution = session.persist_state().pending_resolution.clone();
     let pending_cursors = session.persist_state().pending_cursors.clone();
 
-    if persist.flushed_count >= total_entries
+    let (usage_count, pending_usage) = session.with_log(|log| log.usage.pending());
+    if pending_usage.is_empty()
+        && persist.flushed_count >= total_entries
         && pending_resolution.is_empty()
         && pending_cursors.is_empty()
     {
@@ -747,14 +740,19 @@ pub fn flush_session(session: &mut Cursor) -> Result<()> {
         write_header_line(&mut writer, session, &save_path)?;
     }
 
-    // Write unwritten entries.
-    // We need to get the entries in append order. Since Session stores entries
-    // in a HashMap, we need to reconstruct the append order from the tree.
-    // The entries are linked by parent_id, so we walk from root to leaf.
-    // But we only want to write the entries that haven't been flushed yet.
-    //
-    // The simplest approach: collect all entries in tree order (root → leaf)
-    // and write the ones at indices >= flushed_count.
+    // Write accounting first: even a response with no assistant text may cost money.
+    for row in pending_usage {
+        let json = serde_json::to_string(&JsonlLine::Usage(row))
+            .map_err(|e| SessionError::Persistence(format!("failed to serialize usage: {e}")))?;
+        writeln!(writer, "{json}").map_err(|e| {
+            SessionError::Persistence(format!(
+                "failed to write usage to {}: {e}",
+                save_path.display()
+            ))
+        })?;
+    }
+
+    // Conversation entries have their own append order across branches.
     let ordered_entries = session.entries_in_order();
 
     for entry in ordered_entries.iter().skip(persist.flushed_count) {
@@ -784,6 +782,7 @@ pub fn flush_session(session: &mut Cursor) -> Result<()> {
     })?;
 
     // Update flushed count and clear the queue only after a successful write.
+    session.with_log_mut(|log| log.usage.mark_flushed(usage_count));
     session.set_flushed_count(total_entries);
     session.clear_pending_resolution();
     session.clear_pending_cursors();
@@ -830,13 +829,14 @@ fn parse_header_line(
             PathBuf::from(cwd),
             parent_session,
         )),
-        JsonlLine::Entry(_) | JsonlLine::Resolution { .. } | JsonlLine::Cursor { .. } => {
-            Err(SessionError::Persistence(format!(
-                "first line of session file is not a header: {}",
-                path.display()
-            ))
-            .into())
-        }
+        JsonlLine::Usage(_)
+        | JsonlLine::Entry(_)
+        | JsonlLine::Resolution { .. }
+        | JsonlLine::Cursor { .. } => Err(SessionError::Persistence(format!(
+            "first line of session file is not a header: {}",
+            path.display()
+        ))
+        .into()),
     }
 }
 
@@ -942,6 +942,10 @@ fn write_cursor_lines<W: Write>(
 
 /// Accumulated state from parsing a session file's body lines.
 struct ParsedBody {
+    /// All branches contribute to one ledger.
+    usage: Vec<super::log::UsageRecord>,
+    /// A partial final line may hide a usage record.
+    torn_tail: bool,
     /// Every entry, keyed by id.
     entries: HashMap<crate::newtypes::EntryId, Entry>,
     /// Entry ids in JSONL file order — the authoritative append order (#29).
@@ -986,6 +990,8 @@ struct ParsedBody {
 /// deserialized.
 fn parse_body_lines(path: &Path, raw_lines: &[String]) -> Result<ParsedBody> {
     let mut body = ParsedBody {
+        usage: Vec::new(),
+        torn_tail: false,
         entries: HashMap::new(),
         append_order: Vec::new(),
         last_entry_id: None,
@@ -1002,6 +1008,8 @@ fn parse_body_lines(path: &Path, raw_lines: &[String]) -> Result<ParsedBody> {
         resolution_changes,
         legacy_resolutions,
         cursor_states,
+        usage,
+        torn_tail,
     } = &mut body;
 
     let last_line_index = raw_lines.len();
@@ -1020,6 +1028,7 @@ fn parse_body_lines(path: &Path, raw_lines: &[String]) -> Result<ParsedBody> {
                 // and keep every complete line before it; an unparsable line
                 // anywhere else is real corruption and fails the load.
                 if line_index + 1 == last_line_index {
+                    *torn_tail = true;
                     warn!(
                         path = %path.display(),
                         line = physical_line_number,
@@ -1036,6 +1045,7 @@ fn parse_body_lines(path: &Path, raw_lines: &[String]) -> Result<ParsedBody> {
         };
 
         match jsonl_line {
+            JsonlLine::Usage(row) => usage.push(row),
             JsonlLine::Header { .. } => {
                 warn!("duplicate header line in session file, ignoring");
             }
@@ -1153,7 +1163,10 @@ fn first_cursor_id_in(raw_lines: &[String]) -> Option<crate::newtypes::CursorId>
         .filter_map(|line| serde_json::from_str::<JsonlLine>(line).ok())
         .find_map(|line| match line {
             JsonlLine::Resolution { cursor, .. } => cursor,
-            JsonlLine::Header { .. } | JsonlLine::Entry(_) | JsonlLine::Cursor { .. } => None,
+            JsonlLine::Usage(_)
+            | JsonlLine::Header { .. }
+            | JsonlLine::Entry(_)
+            | JsonlLine::Cursor { .. } => None,
         })
         .map(Into::into)
 }
@@ -1404,6 +1417,135 @@ mod tests {
         let root = session.append_user_message("system");
         let user = session.append_user_message("hello");
         (root, user)
+    }
+
+    /// M01: reopening a session must not reset its bill or count shared usage twice.
+    #[test]
+    fn usage_survives_close_and_reopen_and_continues_accumulating() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("usage.jsonl");
+        let mut session = file_backed_session(path.clone());
+        seed_two_entries(&mut session);
+        session.accumulate_usage(
+            &rho_ai::StreamUsage::new(1_000, 250)
+                .with_cached(400)
+                .with_cost(0.05),
+        );
+        session.accumulate_usage(
+            &rho_ai::StreamUsage::new(600, 150)
+                .with_cached(100)
+                .with_cost(0.03),
+        );
+        let before = session.api_usage().clone();
+        assert_eq!(before.request_count, 2);
+        assert_eq!(before.total_input_tokens, 1_600);
+        assert_eq!(before.total_output_tokens, 400);
+        assert_eq!(before.total_cached_tokens, 500);
+        assert!((before.total_cost - 0.08).abs() < 1e-12);
+        session.close("user quit");
+        session.flush().unwrap();
+        drop(session);
+
+        let mut reopened = open_session(&path).unwrap();
+        let after = reopened.api_usage();
+        assert_eq!(
+            after.request_count, before.request_count,
+            "reopening lost recorded usage: {after:?}"
+        );
+        assert_eq!(after.total_input_tokens, before.total_input_tokens);
+        assert_eq!(after.total_output_tokens, before.total_output_tokens);
+        assert_eq!(after.total_cached_tokens, before.total_cached_tokens);
+        assert!((after.total_cost - before.total_cost).abs() < 1e-12);
+
+        reopened.accumulate_usage(
+            &rho_ai::StreamUsage::new(300, 50)
+                .with_cached(20)
+                .with_cost(0.01),
+        );
+        let continued = reopened.api_usage();
+        assert_eq!(continued.request_count, 3);
+        assert_eq!(continued.total_input_tokens, 1_900);
+        assert_eq!(continued.total_output_tokens, 450);
+        assert_eq!(continued.total_cached_tokens, 520);
+        assert!((continued.total_cost - 0.09).abs() < 1e-12);
+    }
+
+    #[test]
+    fn usage_only_flush_across_branches_writes_each_request_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("usage.jsonl");
+        let mut a = file_backed_session(path.clone());
+        seed_two_entries(&mut a);
+        let mut b = a.fork();
+        b.flush().unwrap();
+        a.accumulate_usage(&rho_ai::StreamUsage::new(10, 2).with_cost(0.0));
+        b.flush().unwrap();
+        b.accumulate_usage(&rho_ai::StreamUsage::new(10, 2));
+        a.flush().unwrap();
+        let mut reopened = open_session(&path).unwrap();
+        assert_eq!(reopened.api_usage().request_count, 2);
+        assert!(!reopened.api_usage().history_incomplete);
+        assert_eq!(reopened.api_usage().unpriced_requests, 1);
+        assert_eq!(reopened.entry_count(), 2);
+        reopened.flush().unwrap();
+        let lines: Vec<serde_json::Value> = std::fs::read_to_string(&path)
+            .unwrap()
+            .lines()
+            .map(|s| serde_json::from_str::<serde_json::Value>(s).unwrap())
+            .filter(|v| v["type"] == "Usage")
+            .collect();
+        assert_eq!(lines.len(), 2);
+        assert_ne!(lines[0]["request_id"], lines[1]["request_id"]);
+        assert_eq!(lines[0]["cursor_id"], a.cursor_id().to_string());
+        assert_eq!(lines[1]["cursor_id"], b.cursor_id().to_string());
+        assert_eq!(lines[0]["cost_usd"], 0.0);
+        assert_eq!(lines[0]["cost_source"], "provider");
+        assert!(lines[1]["cost_usd"].is_null());
+        assert_eq!(lines[1]["cost_source"], "unknown");
+    }
+
+    #[test]
+    fn usage_fixture_replays_duplicate_request_only_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("duplicate.jsonl");
+        let mut session = file_backed_session(path.clone());
+        seed_two_entries(&mut session);
+        let row = r#"{"type":"Usage","request_id":"82706b2e-d38c-4f34-bb81-75db4396df32","cursor_id":"branch","timestamp":"2026-12-25T10:15:00Z","provider":"openrouter","model":"some/model","input_tokens":1000,"output_tokens":250,"cached_tokens":400,"cost_usd":0.018,"cost_source":"catalog"}"#;
+        let mut f = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap();
+        writeln!(f, "{row}\n{row}").unwrap();
+        drop(f);
+        let usage = open_session(&path).unwrap().api_usage();
+        assert_eq!(usage.request_count, 1);
+        assert_eq!(usage.total_cached_tokens, 400);
+        assert!((usage.total_cost - 0.018).abs() < 1e-12);
+    }
+
+    #[test]
+    fn usage_legacy_history_stays_incomplete_after_new_requests() {
+        for version in [1, 2] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("legacy.jsonl");
+            let header = serde_json::json!({"type":"Header", "version":version, "id":"legacy01", "cwd":"/tmp", "created_at_secs":1, "parent_session":null});
+            std::fs::write(
+                &path,
+                format!(
+                    "{header}
+"
+                ),
+            )
+            .unwrap();
+            let mut session = open_session(&path).unwrap();
+            assert!(session.api_usage().history_incomplete);
+            session.accumulate_usage(&rho_ai::StreamUsage::new(10, 5).with_cost(0.25));
+            session.flush().unwrap();
+            let usage = open_session(&path).unwrap().api_usage();
+            assert!(usage.history_incomplete);
+            assert_eq!(usage.request_count, 1);
+            assert!((usage.total_cost - 0.25).abs() < f64::EPSILON);
+        }
     }
 
     // ── Per-cursor resolution persistence (#65 step 3) ──────────────────

@@ -188,6 +188,12 @@ pub struct PhaseTokenDistWire {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ApiUsageWire {
+    /// True if earlier usage may be absent from this session.
+    #[serde(default)]
+    pub history_incomplete: bool,
+    /// Recorded requests without known pricing; zero-cost requests are priced.
+    #[serde(default)]
+    pub unpriced_requests: u32,
     pub total_input_tokens: u64,
     pub total_output_tokens: u64,
     pub total_cached_tokens: u64,

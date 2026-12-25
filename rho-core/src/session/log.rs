@@ -2,18 +2,9 @@
 //!
 //! [`SessionLog`] holds everything a session shares across branches: the
 //! header, the entry tree, append order, the parent→children index, the
-//! truncated-output store, and persistence state. Entries are immutable once
-//! inserted — mutable per-entry state (resolution) lives in a separate overlay
-//! owned by the session, and per-branch state (leaf, budget, model) is planned
-//! to move into a per-branch cursor.
-//!
-//! # Why a separate type
-//!
-//! A session is currently a single linear conversation: one log *and* all
-//! runtime state bundled together, so a session can be owned by exactly one
-//! agent. Splitting the shared, append-only part out makes that boundary
-//! explicit and is the first step toward a shared log with per-branch cursors
-//! (see issue #65).
+//! truncated-output store, usage ledger, and persistence state. Entries are
+//! immutable once inserted; resolution, leaf, budget and model belong to
+//! individual cursors. Usage is cumulative across the entire session.
 //!
 //! # Invariants
 //!
@@ -31,6 +22,114 @@ use crate::session::header::SessionHeader;
 use crate::session::persist::PersistState;
 use crate::tool::ToolResultDetails;
 use std::collections::HashMap;
+
+/// How the dollar amount was established at request time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CostSource {
+    /// Supplied by the inference provider.
+    Provider,
+    /// Estimated using a user-defined price.
+    User,
+    /// Estimated using the built-in catalog.
+    Catalog,
+    /// No price was available.
+    Unknown,
+}
+
+/// Immutable accounting event, independent of conversation entries.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct UsageRecord {
+    /// Stable across repeated flushes of the same completed request.
+    pub request_id: uuid::Uuid,
+    /// Branch on which the request completed.
+    pub cursor_id: String,
+    /// UTC completion time, not the time of the flush.
+    pub timestamp: jiff::Timestamp,
+    /// Configured provider, if known to the host.
+    pub provider: Option<String>,
+    /// Model selected at request time.
+    pub model: String,
+    /// Original provider counts and charge or estimate.
+    pub input_tokens: u64,
+    /// Generated tokens.
+    pub output_tokens: u64,
+    /// Cached subset of the input.
+    pub cached_tokens: u64,
+    /// None means unavailable, not free.
+    pub cost_usd: Option<f64>,
+    /// Origin of the recorded amount.
+    pub cost_source: CostSource,
+}
+
+/// All branches append under the shared log lock. Reads only copy the totals.
+#[derive(Debug, Default)]
+pub(super) struct UsageLedger {
+    /// Request usage in arrival order, including unpriced responses.
+    records: Vec<UsageRecord>,
+    /// Running sum derived exclusively from the records.
+    totals: super::context_stats::ApiUsage,
+    /// Length of the prefix already on disk.
+    flushed: usize,
+}
+
+impl UsageLedger {
+    /// Record a response and update the cached balance together.
+    pub(super) fn append(&mut self, row: UsageRecord) {
+        self.totals.accumulate(&rho_ai::StreamUsage {
+            input_tokens: row.input_tokens,
+            output_tokens: row.output_tokens,
+            cached_tokens: row.cached_tokens,
+            cost: row.cost_usd,
+        });
+        self.records.push(row);
+    }
+
+    /// Replay once per request, without repricing from the current catalog.
+    pub(super) fn replay(rows: Vec<UsageRecord>, incomplete: bool) -> crate::error::Result<Self> {
+        let mut ledger = Self::default();
+        ledger.totals.history_incomplete = incomplete;
+        let mut seen = HashMap::new();
+        for row in rows {
+            if row.cost_usd.is_none() != (row.cost_source == CostSource::Unknown) {
+                return Err(super::error::SessionError::Persistence(format!(
+                    "inconsistent cost for request {}",
+                    row.request_id
+                ))
+                .into());
+            }
+            if let Some(&index) = seen.get(&row.request_id) {
+                if ledger.records[index] != row {
+                    return Err(super::error::SessionError::Persistence(format!(
+                        "conflicting usage for request {}",
+                        row.request_id
+                    ))
+                    .into());
+                }
+                continue;
+            }
+            seen.insert(row.request_id, ledger.records.len());
+            ledger.append(row);
+        }
+        ledger.flushed = ledger.records.len();
+        Ok(ledger)
+    }
+
+    /// Snapshot just the pending suffix, releasing the lock before disk I/O.
+    pub(super) fn pending(&self) -> (usize, Vec<UsageRecord>) {
+        (self.records.len(), self.records[self.flushed..].to_vec())
+    }
+
+    /// A later append must not be marked flushed by an earlier snapshot.
+    pub(super) fn mark_flushed(&mut self, through: usize) {
+        self.flushed = self.flushed.max(through);
+    }
+
+    /// Copy only the balance, not the request history.
+    pub(super) fn totals(&self) -> super::context_stats::ApiUsage {
+        self.totals.clone()
+    }
+}
 
 /// The append-only, branch-shared portion of a session.
 ///
@@ -64,6 +163,8 @@ pub struct SessionLog {
     /// full (redacted) content is stored here so it can be retrieved later via
     /// `Cursor::get_full_result`.
     pub(crate) details: HashMap<EntryId, ToolResultDetails>,
+    /// Shared expenditure is independent of the active branch.
+    pub(super) usage: UsageLedger,
     /// Persistence state (save path, flushed count, pending resolution queue).
     pub(crate) persist: PersistState,
 }
@@ -78,6 +179,7 @@ impl SessionLog {
             cursors: Vec::new(),
             children: HashMap::new(),
             details: HashMap::new(),
+            usage: UsageLedger::default(),
             persist: PersistState::in_memory(),
         }
     }

@@ -97,7 +97,6 @@ impl Cursor {
             token_budget: TokenBudget::default(),
             redactor: Redactor::new(),
             schema_overhead_cache: std::sync::Mutex::new(None),
-            api_usage: crate::session::context_stats::ApiUsage::default(),
             user_models: Vec::new(),
         }
     }
@@ -157,7 +156,6 @@ impl Cursor {
             token_budget: TokenBudget::default(),
             redactor: Redactor::new(),
             schema_overhead_cache: std::sync::Mutex::new(None),
-            api_usage: crate::session::context_stats::ApiUsage::default(),
             user_models: Vec::new(),
         }
     }
@@ -231,7 +229,6 @@ impl Cursor {
             token_budget: TokenBudget::default(),
             redactor: Redactor::new(),
             schema_overhead_cache: std::sync::Mutex::new(None),
-            api_usage: crate::session::context_stats::ApiUsage::default(),
             user_models: Vec::new(),
         }
     }
@@ -467,6 +464,38 @@ mod tests {
     fn cursor_is_clone() {
         fn assert_clone<T: Clone>() {}
         assert_clone::<Cursor>();
+    }
+
+    /// Forks share one bill, not copies of the bill at the fork point.
+    #[test]
+    fn forks_share_usage_without_adding_conversation_entries() {
+        let mut a = Cursor::in_memory("m", Some("sys"), vec![], "/tmp");
+        let entries = a.entry_count();
+        a.accumulate_usage(&rho_ai::StreamUsage::new(100, 10).with_cost(0.10));
+        let mut b = a.fork();
+        b.accumulate_usage(
+            &rho_ai::StreamUsage::new(200, 20)
+                .with_cached(80)
+                .with_cost(0.20),
+        );
+        assert_eq!(a.api_usage().request_count, 2, "A must see B's request");
+        a.accumulate_usage(
+            &rho_ai::StreamUsage::new(300, 30)
+                .with_cached(50)
+                .with_cost(0.40),
+        );
+        for cursor in [&a, &b] {
+            let usage = cursor.api_usage();
+            assert_eq!(usage.request_count, 3);
+            assert_eq!(usage.total_input_tokens, 600);
+            assert_eq!(usage.total_output_tokens, 60);
+            assert_eq!(usage.total_cached_tokens, 130);
+            assert!((usage.total_cost - 0.70).abs() < 1e-12);
+            assert_eq!(cursor.entry_count(), entries);
+        }
+        let fresh = Cursor::in_memory("m", Some("sys"), vec![], "/tmp");
+        assert_eq!(fresh.api_usage().request_count, 0);
+        assert!(fresh.api_usage().total_cost.abs() < f64::EPSILON);
     }
 
     /// A clone shares the log (entries, index, persistence) but owns its own

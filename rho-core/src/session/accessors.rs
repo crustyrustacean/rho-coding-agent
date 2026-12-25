@@ -212,14 +212,41 @@ impl Cursor {
         self.with_log(|log| log.persist.clone())
     }
 
-    /// Cumulative API token usage across all LLM requests.
-    pub fn api_usage(&self) -> &crate::session::context_stats::ApiUsage {
-        &self.api_usage
+    /// Snapshot of cumulative usage across every branch of this session.
+    pub fn api_usage(&self) -> super::context_stats::ApiUsage {
+        self.with_log(|log| log.usage.totals())
     }
 
     /// Accumulate token usage from a single LLM response.
     pub fn accumulate_usage(&mut self, usage: &rho_ai::StreamUsage) {
-        self.api_usage.accumulate(usage);
+        self.record_usage(usage, None, super::log::CostSource::Provider);
+    }
+
+    /// Preserve attribution before a model or branch switch can change it.
+    pub(crate) fn record_usage(
+        &mut self,
+        usage: &rho_ai::StreamUsage,
+        provider: Option<&str>,
+        source: super::log::CostSource,
+    ) {
+        let cost = usage.cost.filter(|value| value.is_finite());
+        let row = super::log::UsageRecord {
+            request_id: uuid::Uuid::new_v4(),
+            timestamp: jiff::Timestamp::now(),
+            cursor_id: self.cursor_id.to_string(),
+            model: self.model.clone(),
+            provider: provider.map(str::to_owned),
+            input_tokens: usage.input_tokens,
+            output_tokens: usage.output_tokens,
+            cached_tokens: usage.cached_tokens,
+            cost_usd: cost,
+            cost_source: if cost.is_some() {
+                source
+            } else {
+                super::log::CostSource::Unknown
+            },
+        };
+        self.with_log_mut(|log| log.usage.append(row));
     }
 
     /// Update the flushed count after a successful flush.

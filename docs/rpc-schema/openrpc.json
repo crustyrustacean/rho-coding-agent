@@ -3,6 +3,11 @@
     "ApiUsageWire": {
       "description": "Wire-format API usage (nested inside `getSessionStats`).",
       "properties": {
+        "historyIncomplete": {
+          "default": false,
+          "description": "True if earlier usage may be absent from this session.",
+          "type": "boolean"
+        },
         "requestCount": {
           "format": "uint32",
           "minimum": 0,
@@ -29,6 +34,13 @@
         },
         "totalTokens": {
           "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "unpricedRequests": {
+          "default": 0,
+          "description": "Recorded requests without known pricing; zero-cost requests are priced.",
+          "format": "uint32",
           "minimum": 0,
           "type": "integer"
         }
@@ -396,7 +408,7 @@
   "info": {
     "description": "Headless coding agent — JSON-RPC 2.0 protocol over stdin/stdout. Diagnostic output goes to stderr.",
     "title": "rho",
-    "version": "0.93.0"
+    "version": "0.94.0"
   },
   "methods": [
     {
@@ -728,6 +740,11 @@
             "ApiUsageWire": {
               "description": "Wire-format API usage (nested inside `getSessionStats`).",
               "properties": {
+                "historyIncomplete": {
+                  "default": false,
+                  "description": "True if earlier usage may be absent from this session.",
+                  "type": "boolean"
+                },
                 "requestCount": {
                   "format": "uint32",
                   "minimum": 0,
@@ -754,6 +771,13 @@
                 },
                 "totalTokens": {
                   "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "unpricedRequests": {
+                  "default": 0,
+                  "description": "Recorded requests without known pricing; zero-cost requests are priced.",
+                  "format": "uint32",
                   "minimum": 0,
                   "type": "integer"
                 }

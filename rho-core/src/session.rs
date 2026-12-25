@@ -198,8 +198,6 @@ pub struct Cursor {
     token_budget: TokenBudget,
     /// Secret redactor applied to tool results before they enter history.
     redactor: Redactor,
-    /// Cumulative API token usage across all LLM requests.
-    api_usage: crate::session::context_stats::ApiUsage,
     /// Cached token overhead of the tool schemas.
     ///
     /// Set to `Some(n)` after the first computation and invalidated when
@@ -274,7 +272,6 @@ impl Clone for Cursor {
             context_manager: Arc::clone(&self.context_manager),
             token_budget: self.token_budget,
             redactor: self.redactor.clone(),
-            api_usage: self.api_usage.clone(),
             schema_overhead_cache: std::sync::Mutex::new(None),
         }
     }
