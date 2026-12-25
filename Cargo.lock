@@ -3214,6 +3214,7 @@ dependencies = [
  "reqwest",
  "semver",
  "serde_json",
+ "tempfile",
  "which",
 ]
 

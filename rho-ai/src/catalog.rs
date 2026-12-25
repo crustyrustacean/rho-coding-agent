@@ -94,7 +94,7 @@ pub struct ModelThinking {
 /// A single model entry in the catalog.
 #[derive(Debug, Clone)]
 pub struct Model {
-    /// Unique model identifier (e.g. `"anthropic/claude-sonnet-4"`).
+    /// Unique model identifier (e.g. `"provider/model"`).
     pub id: String,
     /// Human-readable display name (e.g. `"Claude Sonnet 4"`).
     pub name: String,
@@ -123,10 +123,7 @@ impl Model {
     }
 }
 
-/// Default model used when nothing is configured and `RHO_MODEL` is not set.
-///
-/// Picked as the best general-purpose coding model available via `OpenRouter`.
-pub const DEFAULT_MODEL_ID: &str = "anthropic/claude-sonnet-4";
+pub use crate::catalog_generated::DEFAULT_MODEL_ID;
 
 /// The model catalog — built-in models plus optional user extensions.
 #[derive(Debug, Clone)]
@@ -269,24 +266,17 @@ mod tests {
     #[test]
     fn find_existing_model() {
         let catalog = Catalog::new();
-        // Pick a model we know exists in OpenRouter.
-        let model = catalog.find("anthropic/claude-sonnet-4");
+        // The configured fallback must survive each refresh.
+        let model = catalog.find(DEFAULT_MODEL_ID);
         assert!(model.is_some());
         let m = model.unwrap();
-        assert_eq!(m.provider, "anthropic");
+        assert!(m.id.starts_with(&format!("{}/", m.provider)));
         assert!(m.context_window > 0);
     }
 
     #[test]
     fn default_model_context_window_capped_to_standard() {
-        // The default model is served via the synthesized OpenRouter provider,
-        // which routes to BYOK backends (Vertex/Bedrock) that cap Claude Sonnet
-        // 4 at its standard 200K window — NOT the 1M beta OpenRouter
-        // advertises. The catalog must reflect the usable window so the agent
-        // loop doesn't over-pack context and fail with
-        // `input + max_tokens > context_limit`. See `model-overrides.json` and
-        // `xtask` for the cap mechanism. This test guards against an
-        // accidental regeneration that drops the override.
+        // Keep a conservative 200K ceiling for routes with smaller windows.
         let catalog = Catalog::new();
         let m = catalog
             .find(crate::catalog::DEFAULT_MODEL_ID)
@@ -297,7 +287,8 @@ mod tests {
              not the 1M beta; got {}",
             m.context_window,
         );
-        assert!(m.max_tokens > 0);
+        assert!(m.max_tokens > 0 && m.max_tokens <= m.context_window);
+        assert!(m.input.text && m.cost.is_priced());
     }
 
     #[test]
@@ -354,7 +345,7 @@ mod tests {
     #[test]
     fn with_user_models_replaces_existing() {
         let catalog = Catalog::with_user_models(vec![Model {
-            id: "anthropic/claude-sonnet-4".to_string(),
+            id: DEFAULT_MODEL_ID.to_string(),
             name: "OVERRIDDEN".to_string(),
             provider: "custom".to_string(),
             context_window: 1,
@@ -363,7 +354,7 @@ mod tests {
             cost: ModelCost::default(),
             thinking: ModelThinking::default(),
         }]);
-        let m = catalog.find("anthropic/claude-sonnet-4").unwrap();
+        let m = catalog.find(DEFAULT_MODEL_ID).unwrap();
         assert_eq!(m.name, "OVERRIDDEN");
         assert_eq!(m.provider, "custom");
     }
@@ -374,7 +365,8 @@ mod tests {
     fn cost_for_known_model_matches_per_million_pricing() {
         // Derive the expected cost from the catalog itself so the test
         // survives catalog regenerations (OpenRouter prices change often).
-        let model = Catalog::find_built_in("z-ai/glm-5.2").expect("glm-5.2 present");
+        let mut model = priced("test/model", "test");
+        model.cost.cache_read = 0.25;
         let usage = StreamUsage::new(1_000_000, 500_000);
         let cost = model.cost_for(&usage).expect("pricing available");
         let expected = model.cost.input + 0.5 * model.cost.output;
@@ -386,7 +378,8 @@ mod tests {
 
     #[test]
     fn cost_for_prices_cached_reads_at_discount() {
-        let model = Catalog::find_built_in("z-ai/glm-5.2").expect("glm-5.2 present");
+        let mut model = priced("test/model", "test");
+        model.cost.cache_read = 0.25;
         let usage = StreamUsage::new(1_000_000, 0).with_cached(1_000_000);
         let cost = model.cost_for(&usage).expect("pricing available");
         // All input cached: 1M @ cache_read. Fall back to the input rate when
@@ -405,7 +398,7 @@ mod tests {
     #[test]
     fn cost_for_returns_none_for_sentinel_pricing() {
         // openrouter/auto carries OpenRouter's "-1" sentinel → -1_000_000.
-        let model = Catalog::find_built_in("openrouter/auto").expect("router present");
+        let model = sentinel("openrouter/auto", "openrouter");
         let usage = StreamUsage::new(1_000, 500);
         assert!(
             model.cost_for(&usage).is_none(),
@@ -432,8 +425,8 @@ mod tests {
     #[test]
     fn find_built_in_does_not_allocate_catalog() {
         // Smoke test: the static lookup returns a stable reference.
-        let a = Catalog::find_built_in("anthropic/claude-sonnet-4");
-        let b = Catalog::find_built_in("anthropic/claude-sonnet-4");
+        let a = Catalog::find_built_in(DEFAULT_MODEL_ID);
+        let b = Catalog::find_built_in(DEFAULT_MODEL_ID);
         assert!(std::ptr::eq(a.unwrap(), b.unwrap()));
     }
 
@@ -464,14 +457,18 @@ mod tests {
 
     #[test]
     fn resolve_exact_openrouter_id() {
-        let m = Catalog::resolve(None, "openai/gpt-4o-2024-08-06").expect("exact id present");
+        let models = [priced("openai/gpt-4o-2024-08-06", "openai")];
+        let m = Catalog::resolve_in(None, "openai/gpt-4o-2024-08-06", &models)
+            .expect("exact id present");
         assert_eq!(m.provider, "openai");
     }
 
     #[test]
     fn resolve_bare_basename_unique_matches_provider_entry() {
         // A native provider sends the bare id; resolve it via basename.
-        let m = Catalog::resolve(None, "gpt-4o-2024-08-06").expect("basename should resolve");
+        let models = [priced("openai/gpt-4o-2024-08-06", "openai")];
+        let m = Catalog::resolve_in(None, "gpt-4o-2024-08-06", &models)
+            .expect("basename should resolve");
         assert_eq!(m.id, "openai/gpt-4o-2024-08-06");
         assert_eq!(m.provider, "openai");
     }
@@ -483,11 +480,14 @@ mod tests {
         // missed by exact-only lookup. `deepseek-v4-flash` is a 1M-window
         // model; exact `find_built_in` does not match the bare id, which is
         // why budget resolution must use `resolve` (basename-aware).
-        let m = Catalog::resolve(None, "deepseek-v4-flash").expect("bare id should resolve");
+        let mut models = [priced("deepseek/deepseek-v4-flash", "deepseek")];
+        models[0].context_window = 1_048_576;
+        let m = Catalog::resolve_in(None, "deepseek-v4-flash", &models)
+            .expect("bare id should resolve");
         assert_eq!(m.id, "deepseek/deepseek-v4-flash");
         assert_eq!(m.context_window, 1_048_576);
         // Documents the gap: exact-only lookup misses the bare id.
-        assert!(Catalog::find_built_in("deepseek-v4-flash").is_none());
+        assert!(!models.iter().any(|m| m.id == "deepseek-v4-flash"));
     }
 
     #[test]
@@ -500,7 +500,8 @@ mod tests {
     fn resolve_sentinel_basename_is_filtered() {
         // `openrouter/auto` is a sentinel router entry; its basename `auto`
         // must not resolve (it would yield no usable pricing).
-        assert!(Catalog::resolve(None, "auto").is_none());
+        let models = [sentinel("openrouter/auto", "openrouter")];
+        assert!(Catalog::resolve_in(None, "auto", &models).is_none());
     }
 
     // ── resolve_in with synthetic models (disambiguation paths) ─────────

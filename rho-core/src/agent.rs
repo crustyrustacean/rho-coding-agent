@@ -3025,7 +3025,7 @@ mod tests {
         // non-OpenRouter provider). With a catalog model set, route_response
         // should fall back to per-million pricing.
         let mut session = test_session(None, &[], vec![]);
-        let model = "z-ai/glm-5.2";
+        let model = rho_ai::DEFAULT_MODEL_ID;
         session.model = model.to_string();
         let acc = rho_ai::AccumulatedResponse {
             text: "hi".into(),
@@ -3039,7 +3039,7 @@ mod tests {
         // not rot when `cargo xtask generate-models` refreshes pricing.
         let expected = rho_ai::catalog::Catalog::resolve(None, model)
             .map(|m| m.cost.input)
-            .expect("catalog should have z-ai/glm-5.2 pricing");
+            .expect("default should be priced");
         let cost = session.api_usage().total_cost;
         assert!(
             (cost - expected).abs() < 1e-9,
@@ -3052,7 +3052,7 @@ mod tests {
         // When the provider DOES report cost, the catalog fallback must not
         // override it.
         let mut session = test_session(None, &[], vec![]);
-        session.model = "z-ai/glm-5.2".to_string();
+        session.model = rho_ai::DEFAULT_MODEL_ID.to_string();
         let acc = rho_ai::AccumulatedResponse {
             text: "hi".into(),
             reasoning: String::new(),
@@ -3087,7 +3087,11 @@ mod tests {
         // with no `provider/` prefix and no dollar cost. Catalog basename
         // resolution should still price it so the session accrues cost.
         let mut session = test_session(None, &[], vec![]);
-        session.model = "gpt-4o-2024-08-06".to_string();
+        session.model = rho_ai::DEFAULT_MODEL_ID
+            .split_once('/')
+            .unwrap()
+            .1
+            .to_string();
         let acc = rho_ai::AccumulatedResponse {
             text: "hi".into(),
             reasoning: String::new(),
@@ -3145,11 +3149,11 @@ mod tests {
         // When a user-defined entry shares the id with a catalog entry, the
         // user's pricing wins (consulted first).
         let mut session = test_session(None, &[], vec![]);
-        session.model = "z-ai/glm-5.2".to_string(); // catalog input is 0.76
+        session.model = rho_ai::DEFAULT_MODEL_ID.to_string();
         session.user_models = vec![rho_ai::Model {
-            id: "z-ai/glm-5.2".to_string(),
-            name: "z-ai/glm-5.2".to_string(),
-            provider: "z-ai".to_string(),
+            id: rho_ai::DEFAULT_MODEL_ID.to_string(),
+            name: rho_ai::DEFAULT_MODEL_ID.to_string(),
+            provider: "custom".to_string(),
             context_window: 0,
             max_tokens: 0,
             input: rho_ai::ModelInput::default(),
@@ -3169,7 +3173,7 @@ mod tests {
             usage: rho_ai::StreamUsage::new(1_000_000, 0),
         };
         let _ = route_response(&acc, &mut session).unwrap();
-        // User's $9.0/M input wins, not the catalog's $0.76.
+        // User's $9.0/M input wins, not the catalog rate.
         assert!(
             (session.api_usage().total_cost - 9.0).abs() < 1e-9,
             "user model pricing should override the catalog; got {}",

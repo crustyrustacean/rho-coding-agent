@@ -38,7 +38,7 @@ provider = "openrouter"
 
 ### No configuration?
 
-If you run rho with no local server and no configured provider, rho falls back to a built-in default model (`anthropic/claude-sonnet-4` via OpenRouter). This requires an OpenRouter API key — set `OPENROUTER_API_KEY` in your environment or configure a provider explicitly. Set the model in config or pass `--endpoint <url> --model <id>` on the command line.
+If you run rho with no local server and no configured provider, rho falls back to a built-in default model (`anthropic/claude-sonnet-4.6` via OpenRouter). This requires an OpenRouter API key — set `OPENROUTER_API_KEY` in your environment or configure a provider explicitly. Set the model in config or pass `--endpoint <url> --model <id>` on the command line.
 
 ## Build
 

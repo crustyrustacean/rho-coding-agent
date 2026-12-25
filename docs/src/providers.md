@@ -122,7 +122,7 @@ There are several ways to set the model, in priority order:
 3. **Config provider** — `[agent] provider = "openrouter"` uses that provider's `default_model`
 4. **Provider default** — the first provider's `default_model` if configured
 5. **`RHO_MODEL` environment variable**
-6. **Built-in default** — `anthropic/claude-sonnet-4` (synthesizes an OpenRouter provider)
+6. **Built-in default** — `anthropic/claude-sonnet-4.6` (synthesizes an OpenRouter provider)
 
 rho does **not** call `/v1/models` at startup. The config file is the source of truth — model names are accepted as-is, and misconfiguration surfaces as a clear HTTP error at request time.
 
@@ -213,26 +213,26 @@ Only select this when the endpoint implements OpenAI's Responses request items a
 
 ### OpenRouter
 
-OpenRouter proxies many models behind a single endpoint. Model names include the provider prefix (e.g. `anthropic/claude-sonnet-4-20250514`).
+OpenRouter proxies many models behind a single endpoint. Model names include the provider prefix (e.g. `anthropic/claude-sonnet-4.6`).
 
 ```sh
 export OPENROUTER_API_KEY="sk-or-..."
 rho --endpoint https://openrouter.ai/api/v1/chat/completions \
     --api-key-env OPENROUTER_API_KEY \
-    --model anthropic/claude-sonnet-4-20250514
+    --model anthropic/claude-sonnet-4.6
 ```
 
 Or via config with a preset:
 
 ```toml
 [agent]
-model = "anthropic/claude-sonnet-4-20250514"
+model = "anthropic/claude-sonnet-4.6"
 provider = "openrouter"
 
 [[providers]]
 preset = "openrouter"
 api_key_env = "OPENROUTER_API_KEY"
-default_model = "anthropic/claude-sonnet-4-20250514"
+default_model = "anthropic/claude-sonnet-4.6"
 ```
 
 ### Groq
@@ -384,7 +384,7 @@ api = "chat_completions"
 api_key_env = "OPENROUTER_API_KEY"
 
 # Default model for this provider (used when agent.provider points here)
-default_model = "anthropic/claude-sonnet-4-20250514"
+default_model = "anthropic/claude-sonnet-4.6"
 
 # Informational type label (has no effect on behavior)
 type = "openrouter"

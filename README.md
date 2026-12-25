@@ -246,6 +246,17 @@ cargo xtask generate-models    # Regenerate the rho-ai model catalog from OpenRo
 cargo xtask fmt-fix            # Auto-format the workspace (cargo fmt --all)
 ```
 
+### Updating the model catalog
+
+`cargo xtask generate-models` fetches the public OpenRouter list, excludes
+routing aliases beginning with `~` and `:free` models, and sorts by ID.
+`rho-ai/model-overrides.json` selects `_default` and supplies per-model
+thinking flags and token caps. If the default disappears, review its
+replacement, pricing, caps and provider documentation before regenerating.
+A failed fetch, invalid record or rustfmt failure leaves the existing file
+in place. No inference call is needed. Run `cargo xtask ci` to check the
+snapshot, including the offline generator tests.
+
 ### Pre-push hook
 
 The fast gates (`cargo xtask fmt`, `cargo xtask lint`) run in CI on every

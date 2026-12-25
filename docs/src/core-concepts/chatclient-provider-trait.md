@@ -54,7 +54,7 @@ The binary (`rho`) checks whether the configured endpoint is local before connec
 
 ### Model picker
 
-When no model can be resolved from config or CLI, rho falls back to a built-in default model (`anthropic/claude-sonnet-4` via OpenRouter). Set `--model <id>`, `agent.model`, or `agent.provider` with a `default_model` on the provider to use a specific model. The built-in default requires an OpenRouter API key or a configured provider.
+When no model can be resolved from config or CLI, rho falls back to a built-in default model (`anthropic/claude-sonnet-4.6` via OpenRouter). Set `--model <id>`, `agent.model`, or `agent.provider` with a `default_model` on the provider to use a specific model. The built-in default requires an OpenRouter API key or a configured provider.
 
 ## Model resolution
 
@@ -65,7 +65,7 @@ The model identifier is resolved in priority order:
 3. **Config provider** — `agent.provider` selects a provider and uses its `default_model`
 4. **Provider default** — the first provider's `default_model` if configured
 5. **`RHO_MODEL` environment variable**
-6. **Built-in default** — `anthropic/claude-sonnet-4` (via OpenRouter; synthesizes an OpenRouter provider if no external provider is configured)
+6. **Built-in default** — `anthropic/claude-sonnet-4.6` (via OpenRouter; synthesizes an OpenRouter provider if no external provider is configured)
 
 rho does **not** call `/v1/models` at startup. The config file is the source of truth — model names are passed directly to the provider, and misconfiguration surfaces as a clear HTTP error at request time.
 

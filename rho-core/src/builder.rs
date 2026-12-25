@@ -1095,10 +1095,10 @@ mod tests {
 
     #[test]
     fn resolve_model_catalog_enriches_known_model() {
-        let config = config_with(Some("anthropic/claude-sonnet-4"), vec![]);
+        let config = config_with(Some(rho_ai::DEFAULT_MODEL_ID), vec![]);
         let r = resolve_model(&config, None);
         let cat = r.catalog_model.expect("known model is enriched");
-        assert_eq!(cat.id, "anthropic/claude-sonnet-4");
+        assert_eq!(cat.id, rho_ai::DEFAULT_MODEL_ID);
         assert!(cat.context_window > 0);
     }
 
@@ -1113,7 +1113,7 @@ mod tests {
 
     #[test]
     fn resolve_reasoning_effort_kept_for_thinking_model() {
-        let thinking = Catalog::resolve(None, "anthropic/claude-sonnet-4");
+        let thinking = Catalog::resolve(None, rho_ai::DEFAULT_MODEL_ID);
         assert!(thinking.is_some_and(|m| m.thinking.supported));
         assert_eq!(
             resolve_reasoning_effort(thinking, Some("high")),
@@ -1176,17 +1176,14 @@ mod tests {
 
     #[test]
     fn resolve_model_bare_default_resolves_catalog_context_window() {
-        let config = config_with(
-            None,
-            vec![provider("openrouter", Some("deepseek-v4-flash"))],
-        );
+        let default = Catalog::find_built_in(rho_ai::DEFAULT_MODEL_ID).unwrap();
+        let bare = default.id.split_once('/').unwrap().1;
+        let config = config_with(None, vec![provider("openrouter", Some(bare))]);
         let r = resolve_model(&config, None);
-        assert_eq!(r.id, "deepseek-v4-flash");
-        let catalog_model = r
-            .catalog_model
-            .expect("bare default_model should resolve via basename");
-        assert_eq!(catalog_model.id, "deepseek/deepseek-v4-flash");
-        assert_eq!(catalog_model.context_window, 1_048_576);
+        assert_eq!(r.id, bare);
+        let model = r.catalog_model.expect("bare id resolved");
+        assert_eq!(model.id, default.id);
+        assert_eq!(model.context_window, default.context_window);
     }
 
     #[test]

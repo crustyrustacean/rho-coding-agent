@@ -10,8 +10,8 @@ use std::path::PathBuf;
 pub struct Cli {
     /// Model identifier.
     ///
-    /// If omitted (and not set in config), rho uses the first provider's
-    /// `default_model` if configured, or reports an error.
+    /// If omitted, rho checks configuration, then `RHO_MODEL`, then the
+    /// built-in `OpenRouter` default.
     #[arg(short, long)]
     pub model: Option<String>,
 
