@@ -12,6 +12,10 @@ pub enum SessionError {
     #[error("entry not found: {0}")]
     EntryNotFound(String),
 
+    /// A branch operation targeted an unknown cursor.
+    #[error("unknown cursor: {0}")]
+    UnknownCursor(String),
+
     /// A persistence operation failed.
     #[error("persistence error: {0}")]
     Persistence(String),

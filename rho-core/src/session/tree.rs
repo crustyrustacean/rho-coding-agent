@@ -204,36 +204,34 @@ impl Cursor {
     ///
     /// The new branch is unnamed; call [`name_cursor`](Self::name_cursor) to
     /// give it a label.
-    #[must_use]
-    pub fn fork(&self) -> Self {
+    ///
+    /// # Errors
+    ///
+    /// Fails if a file-backed branch has no leaf or cannot be saved.
+    pub fn fork(&self) -> Result<Self> {
         let mut forked = self.clone();
-        let new_id = CursorId::new();
-        forked.cursor_id = new_id.clone();
-        // A fork inherits this view, not future edits to the parent. Stamp
-        // inherited overrides with the new id for replay after a restart.
-        for (entry, resolution) in &self.resolution {
-            forked.queue_resolution(entry.clone(), resolution.clone());
-        }
-
-        // Register the new cursor in the shared roster and queue its
-        // position, so a fork that never appends is still recoverable from
-        // the file. This writes to the shared log — `fork` is not a pure
-        // read — but it does not append an entry, so the log's shape is
-        // unchanged.
-        let leaf = forked.leaf.clone();
-        let id = new_id.to_string();
-        if let Some(leaf) = leaf.clone() {
-            forked.with_log_mut(|log| {
-                log.cursors_push(crate::session::persist::CursorState {
-                    id: id.clone(),
-                    leaf: leaf.clone(),
-                    name: None,
-                });
-                log.persist.pending_cursors.push(id, leaf, None);
-            });
-        }
-
-        forked
+        forked.cursor_id = CursorId::new();
+        let Some(leaf) = self.leaf.clone() else {
+            // An empty ephemeral cursor can still receive its first message.
+            if self.save_path().is_none() {
+                return Ok(forked);
+            }
+            return Err(
+                SessionError::Persistence("cannot fork a cursor with no leaf".to_owned()).into(),
+            );
+        };
+        let state = super::persist::CursorState {
+            id: forked.cursor_id.to_string(),
+            leaf,
+            name: None,
+        };
+        super::persist::persist_branch(&mut forked, &state, Some(self))?;
+        forked.with_log_mut(|log| {
+            log.cursors_push(state);
+            log.overlays
+                .insert(forked.cursor_id.clone(), forked.resolution.clone());
+        });
+        Ok(forked)
     }
 
     /// Give a cursor a human-readable label.
@@ -244,40 +242,27 @@ impl Cursor {
     ///
     /// # Errors
     ///
-    /// Returns an error if `cursor_id` is not a known cursor in this session.
+    /// Fails if the cursor is unknown or the new name cannot be saved.
     pub fn name_cursor(&mut self, cursor_id: &str, name: &str) -> Result<()> {
-        let trimmed = name.trim();
-        let new_name = (!trimmed.is_empty()).then(|| trimmed.to_owned());
-        let leaf = self
+        let mut state = self
             .cursors()
             .into_iter()
             .find(|c| c.id == cursor_id)
-            .ok_or_else(|| {
-                crate::error::RhoError::Session(SessionError::Persistence(format!(
-                    "unknown cursor: {cursor_id}"
-                )))
-            })?
-            .leaf;
-
-        self.with_log_mut(|log| {
-            log.cursors_push(crate::session::persist::CursorState {
-                id: cursor_id.to_owned(),
-                leaf: leaf.clone(),
-                name: new_name.clone(),
-            });
-            // Re-queue with the name so the next flush writes it; the queued
-            // leaf must be preserved, so read the current one rather than
-            // re-deriving it.
-            let current_leaf = log
-                .cursors
-                .iter()
-                .find(|c| c.id == cursor_id)
-                .map(|c| c.leaf.clone())
-                .unwrap_or(leaf.clone());
-            log.persist
-                .pending_cursors
-                .push(cursor_id.to_owned(), current_leaf, new_name.clone());
-        });
+            .ok_or_else(|| SessionError::UnknownCursor(cursor_id.to_owned()))?;
+        if cursor_id == self.cursor_id.to_string() {
+            if let Some(leaf) = &self.leaf {
+                state.leaf.clone_from(leaf);
+            } else if self.save_path().is_some() {
+                return Err(SessionError::Persistence(
+                    "cannot name a cursor with no leaf".to_owned(),
+                )
+                .into());
+            }
+        }
+        let trimmed = name.trim();
+        state.name = (!trimmed.is_empty()).then(|| trimmed.to_owned());
+        super::persist::persist_branch(self, &state, None)?;
+        self.with_log_mut(|log| log.cursors_push(state));
         Ok(())
     }
 
@@ -844,13 +829,13 @@ mod tests {
     #[test]
     fn fork_is_unnamed_then_nameable() {
         let session = Cursor::in_memory("m", Some("sys"), vec![], "/tmp");
-        let forked = session.fork();
+        let forked = session.fork().unwrap();
         let fork_id = forked.cursor_id().to_string();
         assert_eq!(name_of(&session, &fork_id), None, "forks start unnamed");
 
         // The roster is shared, so naming through the fork is visible to the
         // original — they are two views of one log.
-        let mut forked = session.fork();
+        let mut forked = session.fork().unwrap();
         forked
             .name_cursor(&fork_id, "alternative approach")
             .unwrap();

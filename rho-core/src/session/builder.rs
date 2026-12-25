@@ -455,7 +455,7 @@ mod tests {
         assert_eq!(session.cursor_id(), cursor.cursor_id());
         assert_ne!(
             session.cursor_id(),
-            session.fork().cursor_id(),
+            session.fork().unwrap().cursor_id(),
             "forking must mint a fresh cursor id"
         );
     }
@@ -478,7 +478,7 @@ mod tests {
         let mut a = Cursor::in_memory("m", Some("sys"), vec![], "/tmp");
         let entries = a.entry_count();
         a.accumulate_usage(&rho_ai::StreamUsage::new(100, 10).with_cost(0.10));
-        let mut b = a.fork();
+        let mut b = a.fork().unwrap();
         b.accumulate_usage(
             &rho_ai::StreamUsage::new(200, 20)
                 .with_cached(80)

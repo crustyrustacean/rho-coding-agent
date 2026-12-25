@@ -938,7 +938,17 @@ async fn handle_new_session(app: &mut App, id: &Value, transport: &dyn Transport
 /// but is **not** made active — a subsequent `prompt` still runs on the cursor
 /// that was active when `fork` was called. Use `switchBranch` to move across.
 async fn handle_fork(app: &mut App, id: &Value, transport: &dyn Transport) {
-    let forked = app.agent.session().fork();
+    let forked = match app.agent.session().fork() {
+        Ok(forked) => forked,
+        Err(e) => {
+            send(
+                transport,
+                &error_response(id, INTERNAL_ERROR, &format!("fork failed: {e}")),
+            )
+            .await;
+            return;
+        }
+    };
     let cursor_id = forked.cursor_id().to_string();
     info!(cursor_id = %cursor_id, "forked session cursor via RPC");
     send(transport, &success_response(id, ForkResult { cursor_id })).await;
@@ -1000,11 +1010,17 @@ async fn handle_name_branch(
             .await;
         }
         Err(e) => {
+            let code = match e {
+                rho_core::RhoError::Session(
+                    rho_core::session::error::SessionError::UnknownCursor(_),
+                ) => INVALID_PARAMS,
+                _ => INTERNAL_ERROR,
+            };
             send(
                 transport,
                 &error_response(
                     id,
-                    INVALID_PARAMS,
+                    code,
                     &format!("could not name cursor '{}': {e}", params.cursor_id),
                 ),
             )
@@ -2885,6 +2901,159 @@ mod tests {
     // 12. Branching: fork / listBranches / switchBranch
     // ═══════════════════════════════════════════════════════════════════════
 
+    /// Seed a named, persisted primary so these tests do not depend on the
+    /// separate live-roster issue for freshly created unnamed branches.
+    fn branch_fixture(path: &std::path::Path) -> App {
+        let header = json!({
+            "type": "Header", "version": rho_core::session::persist::SESSION_FORMAT_VERSION,
+            "id": "branch03", "cwd": ".", "created_at_secs": 1, "parent_session": null
+        });
+        std::fs::write(path, format!("{header}\n")).unwrap();
+        let mut seed = Session::open(path).unwrap();
+        seed.append_user_message("root");
+        seed.name_cursor(&seed.cursor_id().to_string(), "baseline")
+            .unwrap();
+        seed.flush().unwrap();
+        let mut app = test_app(MockChatClient::new(vec![]), echo_registry());
+        *app.agent.session_mut() = Session::open(path).unwrap();
+        app
+    }
+
+    /// Dispatch without transport EOF, which would flush the session on close.
+    async fn branch_request(app: &mut App, method: &str, params: Value) -> Value {
+        let recorder = Arc::new(RecordingTransport::default());
+        dispatch_request(app, method, params, &json!(1), recorder.clone()).await;
+        recorder.take_response()
+    }
+
+    #[tokio::test]
+    async fn branch_write_fork_is_immediate_and_keeps_selection() {
+        let (dir, _) = rho_test_helpers::tempdir_with_sandbox();
+        let path = dir.path().join("fork.jsonl");
+        let mut app = branch_fixture(&path);
+        let original = app.agent.session().cursor_id();
+        let response = branch_request(&mut app, "fork", json!({})).await;
+        let id = response["result"]["cursorId"].as_str().unwrap();
+        assert_eq!(app.agent.session().cursor_id(), original);
+        let reopened = Session::open(&path).unwrap();
+        assert_eq!(reopened.cursor_id(), original);
+        assert_ne!(id, original.to_string());
+        assert_eq!(reopened.restore_cursor(id).unwrap().leaf(), reopened.leaf());
+    }
+
+    /// Start each operation from a durable label, not a queued rename.
+    async fn check_immediate_name(name: &str, expected: Option<&str>) {
+        let (dir, _) = rho_test_helpers::tempdir_with_sandbox();
+        let path = dir.path().join("name.jsonl");
+        let mut app = branch_fixture(&path);
+        let id = app.agent.session().cursor_id().to_string();
+        let params = json!({"cursorId":id,"name":name});
+        let response = branch_request(&mut app, "nameBranch", params).await;
+        assert!(response.get("result").is_some(), "{response}");
+        let reopened = Session::open(&path).unwrap();
+        assert_eq!(reopened.cursors()[0].name.as_deref(), expected);
+    }
+
+    #[tokio::test]
+    async fn branch_write_rename_is_immediate() {
+        check_immediate_name("renamed", Some("renamed")).await;
+    }
+
+    #[tokio::test]
+    async fn branch_write_clear_is_immediate() {
+        check_immediate_name("  ", None).await;
+    }
+
+    /// Replace the session before any prompt, branch switch or close.
+    async fn check_branch_replacement(method: &str) {
+        let (dir, _) = rho_test_helpers::tempdir_with_sandbox();
+        let path = dir.path().join("replace.jsonl");
+        let mut app = branch_fixture(&path);
+        let fork = branch_request(&mut app, "fork", json!({})).await;
+        let id = fork["result"]["cursorId"].as_str().unwrap();
+        let params = json!({"cursorId":id,"name":"experiment"});
+        let named = branch_request(&mut app, "nameBranch", params).await;
+        assert!(named.get("result").is_some(), "{named}");
+        let params = if method == "resumeSession" {
+            json!({"path":path})
+        } else {
+            json!({})
+        };
+        let replaced = branch_request(&mut app, method, params).await;
+        assert!(replaced.get("result").is_some(), "{replaced}");
+        let reopened = Session::open(&path).unwrap();
+        let session = if method == "resumeSession" {
+            app.agent.session()
+        } else {
+            &reopened
+        };
+        let branch = session
+            .cursors()
+            .into_iter()
+            .find(|c| c.id == id)
+            .expect("fork survived replacement");
+        assert_eq!(branch.name.as_deref(), Some("experiment"));
+    }
+
+    #[tokio::test]
+    async fn branch_write_survives_new_session() {
+        check_branch_replacement("newSession").await;
+    }
+
+    #[tokio::test]
+    async fn branch_write_survives_same_file_resume() {
+        check_branch_replacement("resumeSession").await;
+    }
+
+    /// Block the save path, then restore it and check that a later flush
+    /// cannot silently commit the failed operation.
+    async fn check_branch_write_failure(name: Option<&str>) {
+        let (dir, _) = rho_test_helpers::tempdir_with_sandbox();
+        let path = dir.path().join("blocked.jsonl");
+        let backup = dir.path().join("original.jsonl");
+        let mut app = branch_fixture(&path);
+        let original = app.agent.session().cursor_id();
+        let before = app.agent.session().cursors();
+        std::fs::rename(&path, &backup).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        let response = if let Some(label) = name {
+            let params = json!({"cursorId":original.to_string(),"name":label});
+            branch_request(&mut app, "nameBranch", params).await
+        } else {
+            branch_request(&mut app, "fork", json!({})).await
+        };
+        let after = app.agent.session().cursors();
+        std::fs::remove_dir(&path).unwrap();
+        std::fs::rename(&backup, &path).unwrap();
+        app.agent.session_mut().flush().unwrap();
+        let saved = Session::open(&path).unwrap().cursors();
+        assert_eq!(
+            response["error"]["code"],
+            INTERNAL_ERROR,
+            "response: {response}; live roster changed: {}; later flush changed disk: {}",
+            after != before,
+            saved != before
+        );
+        assert_eq!(app.agent.session().cursor_id(), original);
+        assert_eq!(after, before);
+        assert_eq!(saved, before);
+    }
+
+    #[tokio::test]
+    async fn branch_write_failed_fork_preserves_roster() {
+        check_branch_write_failure(None).await;
+    }
+
+    #[tokio::test]
+    async fn branch_write_failed_rename_preserves_name() {
+        check_branch_write_failure(Some("renamed")).await;
+    }
+
+    #[tokio::test]
+    async fn branch_write_failed_clear_preserves_name() {
+        check_branch_write_failure(Some("")).await;
+    }
+
     /// A `fork` response carries a cursor id distinct from the original.
     #[tokio::test]
     async fn fork_returns_new_cursor_id() {
@@ -3046,7 +3215,7 @@ mod tests {
         *session = Session::open(&path).unwrap();
         session.append_user_message("root");
         let original = session.cursor_id();
-        let target = session.fork().cursor_id().to_string();
+        let target = session.fork().unwrap().cursor_id().to_string();
         session.flush().unwrap();
         std::fs::remove_file(&path).unwrap();
         std::fs::create_dir(&path).unwrap();
@@ -3077,7 +3246,7 @@ mod tests {
         let mut session = Session::open(&path).unwrap();
         session.append_user_message("shared root");
         let a = session.cursor_id().to_string();
-        let b = session.fork().cursor_id().to_string();
+        let b = session.fork().unwrap().cursor_id().to_string();
         session.flush().unwrap();
         drop(session);
 
@@ -3161,7 +3330,7 @@ mod tests {
         let before = app.agent.session().entry_count();
         let original_path = app.agent.session().save_path();
 
-        let forked = app.agent.session().fork();
+        let forked = app.agent.session().fork().unwrap();
         let forked_path = forked.save_path();
 
         assert_eq!(before, forked.entry_count(), "fork shares the log");

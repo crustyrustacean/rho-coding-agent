@@ -692,7 +692,7 @@ fn cursor_roster(cursor_states: Vec<CursorState>) -> Vec<CursorState> {
 /// - The file cannot be opened for appending.
 /// - A write fails.
 pub fn flush_session(session: &mut Cursor) -> Result<()> {
-    flush_with_selection(session, None)
+    flush_snapshot(session, session.persist_state(), None)
 }
 
 /// Persist a branch switch only when replacing a cursor on the same log.
@@ -700,22 +700,62 @@ pub fn flush_session(session: &mut Cursor) -> Result<()> {
 pub(crate) fn persist_switch(current: &Cursor, target: &mut Cursor) -> Result<()> {
     if std::sync::Arc::ptr_eq(&current.log, &target.log) && current.cursor_id != target.cursor_id {
         let id = target.cursor_id.to_string();
-        flush_with_selection(target, Some(id))?;
+        flush_snapshot(target, target.persist_state(), Some(id))?;
     }
     Ok(())
 }
 
+/// Stage a roster change in a private snapshot. A failed write must not
+/// leave the rejected change in the queue for a later, unrelated flush.
+pub(super) fn persist_branch(
+    session: &mut Cursor,
+    state: &CursorState,
+    parent: Option<&Cursor>,
+) -> Result<()> {
+    let mut snapshot = session.persist_state();
+    if snapshot.save_path.is_none() {
+        return Ok(());
+    }
+    if let Some(parent) = parent {
+        // A fork before the first prompt may be the first roster write.
+        // Record the parent first so reopening does not select the child.
+        let parent_id = parent.cursor_id.to_string();
+        let name = parent
+            .cursors()
+            .into_iter()
+            .find(|c| c.id == parent_id)
+            .and_then(|c| c.name);
+        snapshot
+            .pending_cursors
+            .push(parent_id, state.leaf.clone(), name);
+        for (entry, resolution) in &session.resolution {
+            snapshot.pending_resolution.push(
+                Some(session.cursor_id.clone()),
+                entry.clone(),
+                resolution.clone(),
+            );
+        }
+    }
+    snapshot
+        .pending_cursors
+        .push(state.id.clone(), state.leaf.clone(), state.name.clone());
+    flush_snapshot(session, snapshot, None)
+}
+
 /// Write the roster before the selection, including a just-created fork.
-fn flush_with_selection(session: &mut Cursor, selection: Option<String>) -> Result<()> {
-    let persist = session.persist_state();
+fn flush_snapshot(
+    session: &mut Cursor,
+    persist: PersistState,
+    selection: Option<String>,
+) -> Result<()> {
     let save_path = match &persist.save_path {
         Some(p) => p.clone(),
         None => return Ok(()), // in-memory mode
     };
 
     let total_entries = session.entry_count();
-    let pending_resolution = session.persist_state().pending_resolution.clone();
-    let pending_cursors = session.persist_state().pending_cursors.clone();
+    let pending_resolution = persist.pending_resolution;
+    let pending_cursors = persist.pending_cursors;
 
     let (usage_count, pending_usage) = session.with_log(|log| log.usage.pending());
     if selection.is_none()
@@ -1211,7 +1251,7 @@ mod tests {
         let path = dir.path().join("selection.jsonl");
         let mut a = file_backed_session(path.clone());
         a.append_user_message("root");
-        let mut b = a.fork();
+        let mut b = a.fork().unwrap();
         persist_switch(&a, &mut b).unwrap();
         assert_eq!(Cursor::open(&path).unwrap().cursor_id(), b.cursor_id());
         let fixture = format!(r#"{{"type":"ActiveCursor","id":"{}"}}"#, b.cursor_id());
@@ -1250,7 +1290,7 @@ mod tests {
         primary.append_user_message("primary turn");
 
         // A second cursor, branched back to the root and given its own turn.
-        let mut forked = primary.fork();
+        let mut forked = primary.fork().unwrap();
         forked.branch_to(&root).unwrap();
         forked.append_user_message("forked turn");
         primary.flush().unwrap();
@@ -1291,7 +1331,7 @@ mod tests {
         let root = primary.append_user_message("root");
         primary.append_user_message("primary turn");
 
-        let mut forked = primary.fork();
+        let mut forked = primary.fork().unwrap();
         forked.branch_to(&root).unwrap();
         forked.append_user_message("forked turn");
         primary.flush().unwrap();
@@ -1364,7 +1404,7 @@ mod tests {
         let root = primary.append_user_message("root");
         primary.append_user_message("primary turn");
 
-        let mut forked = primary.fork();
+        let mut forked = primary.fork().unwrap();
         forked.branch_to(&root).unwrap();
         let forked_turn = forked.append_user_message("forked turn");
         let forked_id = forked.cursor_id().to_string();
@@ -1411,7 +1451,7 @@ mod tests {
         a.pin_entry(&first).unwrap();
         a.outline_entry(&second).unwrap();
         let outline = a.resolution_of(&second);
-        let mut b = a.fork();
+        let mut b = a.fork().unwrap();
         assert_eq!(b.resolution_of(&first), EntryResolution::Pinned);
         assert_eq!(b.resolution_of(&second), outline);
 
@@ -1433,7 +1473,7 @@ mod tests {
         seed.flush().unwrap();
         let mut a = Cursor::open(&path).unwrap();
         let a_id = a.cursor_id().to_string();
-        let b_id = a.fork().cursor_id().to_string();
+        let b_id = a.fork().unwrap().cursor_id().to_string();
         a.pin_entry(&entry).unwrap();
         let mut b = switch_to(&a, &b_id);
         assert_eq!(b.resolution_of(&entry), EntryResolution::Full);
@@ -1452,7 +1492,7 @@ mod tests {
         let mut a = file_backed_session(path.clone());
         let (first, second) = seed_two_entries(&mut a);
         a.pin_entry(&first).unwrap();
-        let mut b = a.fork();
+        let mut b = a.fork().unwrap();
         let b_id = b.cursor_id().to_string();
         let a_id = a.cursor_id().to_string();
         persist_switch(&a, &mut b).unwrap();
@@ -1480,7 +1520,7 @@ mod tests {
         let mut a = file_backed_session(path.clone());
         let (_, entry) = seed_two_entries(&mut a);
         a.append_user_message("keep this leaf");
-        let mut b = a.fork();
+        let mut b = a.fork().unwrap();
         let summary = b
             .compact_older_than(1, &MechanicalCompactionStrategy::new())
             .await
@@ -1507,7 +1547,7 @@ mod tests {
         let entry = primary.append_user_message("root");
         primary.flush().unwrap();
 
-        let mut forked = primary.fork();
+        let mut forked = primary.fork().unwrap();
         forked.pin_entry(&entry).unwrap();
         let forked_id = forked.cursor_id().to_string();
         persist_switch(&forked, &mut primary).unwrap();
@@ -1611,7 +1651,7 @@ mod tests {
         let path = dir.path().join("usage.jsonl");
         let mut a = file_backed_session(path.clone());
         seed_two_entries(&mut a);
-        let mut b = a.fork();
+        let mut b = a.fork().unwrap();
         b.flush().unwrap();
         a.accumulate_usage(&rho_ai::StreamUsage::new(10, 2).with_cost(0.0));
         b.flush().unwrap();
@@ -1700,7 +1740,7 @@ mod tests {
 
         // Two cursors, two different opinions about the same entry.
         primary.pin_entry(&user_id).unwrap();
-        let mut forked = primary.fork();
+        let mut forked = primary.fork().unwrap();
         forked
             .set_resolution(
                 &user_id,
@@ -1719,8 +1759,8 @@ mod tests {
             .collect();
         assert_eq!(
             resolution_lines.len(),
-            2,
-            "both cursors' changes must reach disk, got {resolution_lines:?}"
+            3,
+            "parent pin, inherited pin and child summary must reach disk: {resolution_lines:?}"
         );
         assert!(
             resolution_lines
@@ -1851,7 +1891,7 @@ mod tests {
     fn fork_yields_independent_cursor_id() {
         let mut session = Cursor::in_memory("m", Some("sys"), vec![], "/tmp");
         session.append_user_message("first turn");
-        let forked = session.fork();
+        let forked = session.fork().unwrap();
         assert_ne!(
             session.cursor_id(),
             forked.cursor_id(),
