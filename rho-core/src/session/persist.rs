@@ -1442,6 +1442,68 @@ mod tests {
         target
     }
 
+    /// Name A to isolate stale positions from the unnamed-primary problem.
+    fn live_roster_pair(mut a: Cursor) -> (Cursor, Cursor) {
+        a.append_user_message("shared root");
+        let id = a.cursor_id().to_string();
+        a.name_cursor(&id, "main").unwrap();
+        let b = a.fork().unwrap();
+        (a, b)
+    }
+
+    #[test]
+    fn live_roster_restores_latest_append() {
+        let (a, mut b) = live_roster_pair(Cursor::in_memory("m", None, vec![], "."));
+        b.append_user_message("first");
+        let latest = b.append_user_message("second");
+        let back = switch_to(&b, &a.cursor_id().to_string());
+        let restored = switch_to(&back, &b.cursor_id().to_string());
+        assert_eq!(restored.leaf(), Some(latest));
+    }
+
+    #[test]
+    fn live_roster_restores_explicit_move() {
+        let (a, mut b) = live_roster_pair(Cursor::in_memory("m", None, vec![], "."));
+        let earlier = b.append_user_message("return here");
+        b.append_user_message("later");
+        b.branch_to(&earlier).unwrap();
+        // The move's audit entry, not its target, becomes the actual leaf.
+        let moved = b.leaf().unwrap();
+        let back = switch_to(&b, &a.cursor_id().to_string());
+        let restored = switch_to(&back, &b.cursor_id().to_string());
+        assert_eq!(restored.leaf(), Some(moved));
+    }
+
+    #[test]
+    fn live_roster_rename_inactive_preserves_saved_leaf() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("inactive.jsonl");
+        let (a, mut b) = live_roster_pair(file_backed_session(path.clone()));
+        let id = b.cursor_id().to_string();
+        b.name_cursor(&id, "draft").unwrap();
+        let latest = b.append_user_message("work on B");
+        let mut back = switch_to(&b, &a.cursor_id().to_string());
+        let before = Cursor::open(&path).unwrap().restore_cursor(&id).unwrap();
+        assert_eq!(before.leaf(), Some(latest.clone()));
+        back.name_cursor(&id, "review").unwrap();
+        let reopened = Cursor::open(&path).unwrap();
+        let renamed = reopened.cursors().into_iter().find(|c| c.id == id).unwrap();
+        assert_eq!(renamed.name.as_deref(), Some("review"));
+        assert_eq!(renamed.leaf, latest);
+    }
+
+    #[test]
+    fn live_roster_matches_reopened_positions_and_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("roster.jsonl");
+        let (mut a, mut b) = live_roster_pair(file_backed_session(path.clone()));
+        a.append_user_message("work on A");
+        b.append_user_message("work on B");
+        let live = a.cursors();
+        let reopened = Cursor::open(&path).unwrap();
+        assert_eq!(live, reopened.cursors());
+    }
+
     /// A fork inherits the parent's view, not subsequent changes in either direction.
     #[test]
     fn branch_resolution_inherits_then_diverges() {
@@ -1466,12 +1528,8 @@ mod tests {
     #[test]
     fn branch_resolution_survives_switch_round_trip() {
         let dir = tempfile::tempdir().unwrap();
-        // Load A into the roster before testing live switches, independently of naming.
-        let path = dir.path().join("switch.jsonl");
-        let mut seed = file_backed_session(path.clone());
-        let entry = seed.append_user_message("root");
-        seed.flush().unwrap();
-        let mut a = Cursor::open(&path).unwrap();
+        let mut a = file_backed_session(dir.path().join("switch.jsonl"));
+        let entry = a.append_user_message("root");
         let a_id = a.cursor_id().to_string();
         let b_id = a.fork().unwrap().cursor_id().to_string();
         a.pin_entry(&entry).unwrap();

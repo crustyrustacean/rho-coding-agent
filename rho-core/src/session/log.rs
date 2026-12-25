@@ -210,6 +210,20 @@ impl SessionLog {
         id
     }
 
+    /// Register a starting position without replacing a replayed branch name.
+    /// Empty sessions acquire their first real position on append.
+    pub(super) fn register_cursor(&mut self, cursor: &CursorId, leaf: Option<&EntryId>) {
+        let Some(leaf) = leaf else { return };
+        let id = cursor.to_string();
+        if !self.cursors.iter().any(|c| c.id == id) {
+            self.cursors.push(super::persist::CursorState {
+                id,
+                leaf: leaf.clone(),
+                name: None,
+            });
+        }
+    }
+
     /// Record a cursor in the shared roster, replacing any earlier entry for
     /// the same id.
     pub(crate) fn cursors_push(&mut self, state: super::persist::CursorState) {

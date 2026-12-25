@@ -259,20 +259,24 @@ impl Cursor {
         self.with_log_mut(|log| log.persist.pending_cursors.clear());
     }
 
-    /// Queue this cursor's current leaf for persistence.
+    /// Publish the current leaf and queue the same position for persistence.
     pub(crate) fn queue_cursor_position(&mut self) {
         let Some(leaf) = self.leaf.clone() else {
             return;
         };
         let id = self.cursor_id.to_string();
         self.with_log_mut(|log| {
-            // Preserve the roster's current name: a position update must not
-            // clear a label the user set via name_cursor.
-            let name = log
-                .cursors
-                .iter()
-                .find(|c| c.id == id)
-                .and_then(|c| c.name.clone());
+            let name = if let Some(state) = log.cursors.iter_mut().find(|c| c.id == id) {
+                state.leaf.clone_from(&leaf);
+                state.name.clone()
+            } else {
+                log.cursors.push(persist::CursorState {
+                    id: id.clone(),
+                    leaf: leaf.clone(),
+                    name: None,
+                });
+                None
+            };
             log.persist.pending_cursors.push(id, leaf, name);
         });
     }

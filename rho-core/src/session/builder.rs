@@ -84,6 +84,7 @@ impl Cursor {
         log.persist = PersistState::with_path(save_path, 0);
 
         let cursor_id = crate::newtypes::CursorId::new();
+        log.register_cursor(&cursor_id, leaf.as_ref());
         Self {
             log: std::sync::Arc::new(std::sync::Mutex::new(log)),
             resolution: HashMap::new(),
@@ -143,6 +144,7 @@ impl Cursor {
         }
 
         let cursor_id = crate::newtypes::CursorId::new();
+        log.register_cursor(&cursor_id, leaf.as_ref());
         Self {
             log: std::sync::Arc::new(std::sync::Mutex::new(log)),
             resolution: HashMap::new(),
@@ -215,6 +217,7 @@ impl Cursor {
             }
         }
         log.cursors = cursors.states;
+        log.register_cursor(&cursors.self_id, leaf.as_ref());
         log.overlays = overlays;
         let resolution = log
             .overlays

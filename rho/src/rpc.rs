@@ -2926,6 +2926,23 @@ mod tests {
         recorder.take_response()
     }
 
+    /// A fresh primary must remain reachable without naming it or reopening.
+    #[tokio::test]
+    async fn live_roster_unnamed_primary_round_trip() {
+        let mut app = test_app(MockChatClient::new(vec![]), echo_registry());
+        let primary = app.agent.session().cursor_id();
+        let leaf = app.agent.session().leaf();
+        let fork = branch_request(&mut app, "fork", json!({})).await;
+        let sibling = fork["result"]["cursorId"].as_str().unwrap();
+        for target in [sibling, &primary.to_string()] {
+            let params = json!({"cursorId":target});
+            let response = branch_request(&mut app, "switchBranch", params).await;
+            assert_eq!(response["result"]["cursorId"], target, "{response}");
+        }
+        assert_eq!(app.agent.session().cursor_id(), primary);
+        assert_eq!(app.agent.session().leaf(), leaf);
+    }
+
     #[tokio::test]
     async fn branch_write_fork_is_immediate_and_keeps_selection() {
         let (dir, _) = rho_test_helpers::tempdir_with_sandbox();
