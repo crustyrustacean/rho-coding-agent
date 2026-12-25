@@ -203,7 +203,8 @@
 <tr><td><code>abort</code></td><td>—</td><td>Cancel the current operation</td></tr>
 <tr><td><code>clear</code></td><td>—</td><td>Clear conversation history</td></tr>
 <tr><td><code>getState</code></td><td>—</td><td>Return model, provider, and cwd</td></tr>
-<tr><td><code>getMessages</code></td><td>—</td><td>Return all messages on active path</td></tr>
+<tr><td><code>getMessages</code></td><td>—</td><td>Return fitted model context, including the system prompt</td></tr>
+<tr><td><code>getHistory</code></td><td>—</td><td>Return original conversation messages on the active branch</td></tr>
 <tr><td><code>setModel</code></td><td><code>{model: string}</code></td><td>Switch model (<code>id</code> or <code>provider:id</code>)</td></tr>
 <tr><td><code>listModels</code></td><td>—</td><td>List available models from providers</td></tr>
 <tr><td><code>listProviders</code></td><td>—</td><td>List configured providers with reachability</td></tr>
@@ -215,11 +216,28 @@
 <tr><td><code>listTools</code></td><td>—</td><td>List registered tools with schemas and risk levels</td></tr>
 <tr><td><code>fork</code></td><td>—</td><td>Fork the session: create a new branch cursor (the previously active cursor stays active)</td></tr>
 <tr><td><code>listBranches</code></td><td>—</td><td>List every cursor in the session, flagging the active one (reads the durable roster)</td></tr>
-<tr><td><code>switchBranch</code></td><td><code>{cursorId: string}</code></td><td>Make the given cursor active — subsequent <code>prompt</code>s run on it</td></tr>
+<tr><td><code>switchBranch</code></td><td><code>{cursorId: string}</code></td><td>For file-backed sessions, save the selection before reporting success — subsequent <code>prompt</code>s run on it</td></tr>
 <tr><td><code>nameBranch</code></td><td><code>{cursorId: string, name: string}</code></td><td>Label a branch; empty/whitespace <code>name</code> clears the label</td></tr>
 <tr><td><code>approvalResponse</code></td><td><code>{approved: boolean, message?: string}</code></td><td>Respond to an <code>approval/request</code>; when <code>approved</code> is false and <code>message</code> is set, the agent treats it as a redirect</td></tr>
 </tbody></table>
 </div>
+<h3 id="restoring-a-transcript"><a class="header" href="#restoring-a-transcript">Restoring a transcript</a></h3>
+<p>Use <code>getHistory</code> after a successful resume or branch switch. The result contains
+<code>cursorId</code> and <code>entries</code> in chronological order from the root through that cursor's
+current position. A system-only session returns an empty array. System prompts,
+bookkeeping, and synthetic summaries are not conversation entries.</p>
+<p>Each entry has <code>entryId</code>, <code>role</code> (<code>user</code>, <code>assistant</code>, or <code>tool</code>), <code>content</code> and
+<code>resolution</code> (<code>full</code>, <code>pinned</code>, <code>compacted</code>, <code>attached</code>, <code>outlined</code>, or <code>summarized</code>).
+Resolution describes this branch's view; it does not replace the stored text.
+Assistant entries include <code>toolCalls</code> with <code>id</code>, <code>name</code> and JSON-encoded <code>arguments</code>.
+Match tool results by <code>toolCallId</code>; a result does not establish execution status.
+Tool output retains any redaction or truncation applied when recorded.</p>
+<p>Engine recovery instructions retain <code>role: "user"</code> (their model-facing role)
+with <code>origin: "agentRecovery"</code>. Display them as agent recovery events, not
+operator instructions. Only <code>rho.recovery.v1</code> custom messages are included.
+Ordinary messages and older records omit <code>origin</code>; do not infer it from text.</p>
+<p>Use <code>getMessages</code> instead to inspect model context. It applies resolutions and the
+context budget, so it can omit or shorten messages present in <code>getHistory</code>.</p>
 <h3 id="notifications-rho--stdout-no-id"><a class="header" href="#notifications-rho--stdout-no-id">Notifications (rho → stdout, no <code>id</code>)</a></h3>
 <div class="table-wrapper"><table><thead><tr><th>Method</th><th>Params</th><th>Description</th></tr></thead><tbody>
 <tr><td><code>ready</code></td><td>—</td><td>Emitted once on startup</td></tr>
@@ -278,6 +296,8 @@
 <li><code>--continue</code> / <code>-c</code> — resume the most recent session</li>
 <li><code>--session &lt;path&gt;</code> — resume a specific session file</li>
 </ul>
+<p><code>getSessionStats.apiUsage</code> counts recorded requests once across all branches, not just the active context. <code>totalCost</code> is the known USD subtotal (provider charges or estimates at request time). <code>historyIncomplete</code> warns of missing history, including sessions started before format v3. <code>unpricedRequests</code> counts recorded requests without a price; free requests do not increment it. A new session starts from zero. Older clients may not display these indicators.</p>
+<p>New session files use JSONL v3. Resuming a v1/v2 file preserves its original header and appends <code>Usage</code> records as requests complete. Older builds may not read files containing those records; back up sessions before downgrading.</p>
 <p>Use <code>getSessionStats</code> to monitor context usage and <code>compact</code> to free space when the context fills up.</p>
 <h2 id="branch-management"><a class="header" href="#branch-management">Branch management</a></h2>
 <p>A session file hosts a <strong>roster of cursors</strong> — one per branch. <code>fork</code> creates a new cursor at the current leaf; the previously active cursor remains active, so forking creates a branch but does not switch to it. Cursors persist as <code>Cursor</code> lines in the session JSONL, so <code>listBranches</code> reports branches from previous runs too, in creation order.</p>

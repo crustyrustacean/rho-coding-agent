@@ -206,7 +206,7 @@ default_model = "deepseek-v4-flash"
 provider = "openrouter"
 </code></pre>
 <h3 id="no-configuration"><a class="header" href="#no-configuration">No configuration?</a></h3>
-<p>If you run rho with no local server and no configured provider, rho falls back to a built-in default model (<code>anthropic/claude-sonnet-4</code> via OpenRouter). This requires an OpenRouter API key — set <code>OPENROUTER_API_KEY</code> in your environment or configure a provider explicitly. Set the model in config or pass <code>--endpoint &lt;url&gt; --model &lt;id&gt;</code> on the command line.</p>
+<p>If you run rho with no local server and no configured provider, rho falls back to a built-in default model (<code>anthropic/claude-sonnet-4.6</code> via OpenRouter). This requires an OpenRouter API key — set <code>OPENROUTER_API_KEY</code> in your environment or configure a provider explicitly. Set the model in config or pass <code>--endpoint &lt;url&gt; --model &lt;id&gt;</code> on the command line.</p>
 <h2 id="build"><a class="header" href="#build">Build</a></h2>
 <pre><code class="language-sh">cargo build --release -p rho        # headless RPC agent
 </code></pre>

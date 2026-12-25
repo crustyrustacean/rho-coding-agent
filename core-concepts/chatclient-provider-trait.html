@@ -221,7 +221,7 @@ let service = ResponsesService::new(rho_ai::ProviderConfig::new(
 <h3 id="provider-consent"><a class="header" href="#provider-consent">Provider consent</a></h3>
 <p>The binary (<code>rho</code>) checks whether the configured endpoint is local before connecting. Non-local endpoints (e.g., <code>api.openai.com</code>) trigger a consent warning that lists the external provider(s) by name and exits with an error unless the user passes <code>--accept-external-provider</code> or <code>--endpoint</code> (which implies consent since the user explicitly chose the target). This is a headless consent gate — there is no interactive prompt.</p>
 <h3 id="model-picker"><a class="header" href="#model-picker">Model picker</a></h3>
-<p>When no model can be resolved from config or CLI, rho falls back to a built-in default model (<code>anthropic/claude-sonnet-4</code> via OpenRouter). Set <code>--model &lt;id&gt;</code>, <code>agent.model</code>, or <code>agent.provider</code> with a <code>default_model</code> on the provider to use a specific model. The built-in default requires an OpenRouter API key or a configured provider.</p>
+<p>When no model can be resolved from config or CLI, rho falls back to a built-in default model (<code>anthropic/claude-sonnet-4.6</code> via OpenRouter). Set <code>--model &lt;id&gt;</code>, <code>agent.model</code>, or <code>agent.provider</code> with a <code>default_model</code> on the provider to use a specific model. The built-in default requires an OpenRouter API key or a configured provider.</p>
 <h2 id="model-resolution"><a class="header" href="#model-resolution">Model resolution</a></h2>
 <p>The model identifier is resolved in priority order:</p>
 <ol>
@@ -230,7 +230,7 @@ let service = ResponsesService::new(rho_ai::ProviderConfig::new(
 <li><strong>Config provider</strong> — <code>agent.provider</code> selects a provider and uses its <code>default_model</code></li>
 <li><strong>Provider default</strong> — the first provider's <code>default_model</code> if configured</li>
 <li><strong><code>RHO_MODEL</code> environment variable</strong></li>
-<li><strong>Built-in default</strong> — <code>anthropic/claude-sonnet-4</code> (via OpenRouter; synthesizes an OpenRouter provider if no external provider is configured)</li>
+<li><strong>Built-in default</strong> — <code>anthropic/claude-sonnet-4.6</code> (via OpenRouter; synthesizes an OpenRouter provider if no external provider is configured)</li>
 </ol>
 <p>rho does <strong>not</strong> call <code>/v1/models</code> at startup. The config file is the source of truth — model names are passed directly to the provider, and misconfiguration surfaces as a clear HTTP error at request time.</p>
 <h2 id="request--response"><a class="header" href="#request--response">Request / response</a></h2>
