@@ -146,8 +146,7 @@ fn committed_schema_refs_resolve() {
     let text = serde_json::to_string(&spec).expect("serialize spec");
     let defs: BTreeSet<&str> = spec["$defs"]
         .as_object()
-        .map(|m| m.keys().map(String::as_str).collect())
-        .unwrap_or_default();
+        .map_or_default(|m| m.keys().map(String::as_str).collect());
 
     let re = regex::Regex::new(r##"\$ref": "#/\$defs/([A-Za-z]+)"##).expect("valid regex");
     for cap in re.captures_iter(&text) {

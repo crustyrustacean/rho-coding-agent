@@ -94,8 +94,7 @@ impl TrustStore {
             std::fs::read_to_string(path)
                 .ok()
                 .and_then(|s| toml::from_str::<TrustFile>(&s).ok())
-                .map(|f| f.entries)
-                .unwrap_or_default()
+                .map_or_default(|f| f.entries)
         } else {
             Vec::new()
         };

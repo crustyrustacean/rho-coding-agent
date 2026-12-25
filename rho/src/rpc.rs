@@ -349,6 +349,8 @@ impl rho_core::ApprovalGate for RpcApprovalGate {
 /// Returns an error if the transport fails unexpectedly.
 pub async fn run_rpc(app: App) -> Result<()> {
     let transport: Arc<dyn Transport> = Arc::new(StdioTransport::new(
+        // StdioTransport requires BufRead + Send; StdinLock is not Send.
+        #[allow(clippy::bufreader_stdin)]
         io::BufReader::new(io::stdin()),
         io::stdout(),
     ));

@@ -322,8 +322,7 @@ impl Agent {
 
         let path = session
             .save_path()
-            .map(|p| p.to_string_lossy().into_owned())
-            .unwrap_or_default();
+            .map_or_default(|p| p.to_string_lossy().into_owned());
         let session_id = session.header().id.to_string();
         self.session = session;
         (session_id, path)
@@ -906,10 +905,9 @@ fn resolve_budget(
         |m| usize::try_from(m.context_window).unwrap_or(usize::MAX),
     );
     let configured_reserve = config.agent.completion_reserve as usize;
-    let completion_reserve = catalog_model.map_or_else(
-        || configured_reserve,
-        |m| configured_reserve.min(usize::try_from(m.max_tokens).unwrap_or(usize::MAX)),
-    );
+    let completion_reserve = catalog_model.map_or(configured_reserve, |m| {
+        configured_reserve.min(usize::try_from(m.max_tokens).unwrap_or(usize::MAX))
+    });
     TokenBudget::with_reserve(context_window, completion_reserve)
 }
 
@@ -923,10 +921,9 @@ fn budget_for_model(
     let context_window = catalog_model.map_or(current_context_window, |m| {
         usize::try_from(m.context_window).unwrap_or(usize::MAX)
     });
-    let completion_reserve = catalog_model.map_or_else(
-        || current_completion_reserve,
-        |m| current_completion_reserve.min(usize::try_from(m.max_tokens).unwrap_or(usize::MAX)),
-    );
+    let completion_reserve = catalog_model.map_or(current_completion_reserve, |m| {
+        current_completion_reserve.min(usize::try_from(m.max_tokens).unwrap_or(usize::MAX))
+    });
     TokenBudget::with_reserve(context_window, completion_reserve)
 }
 

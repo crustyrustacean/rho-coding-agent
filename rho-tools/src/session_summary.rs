@@ -157,7 +157,7 @@ fn format_entry_summary(entry: &serde_json::Value, max_chars: usize) -> String {
                 let tools: Vec<String> = entry
                     .get("tool_calls")
                     .and_then(|v| v.as_array())
-                    .map(|arr| {
+                    .map_or_default(|arr| {
                         arr.iter()
                             .filter_map(|tc| {
                                 tc.get("function")
@@ -166,8 +166,7 @@ fn format_entry_summary(entry: &serde_json::Value, max_chars: usize) -> String {
                                     .map(String::from)
                             })
                             .collect()
-                    })
-                    .unwrap_or_default();
+                    });
                 truncate(
                     &format!("[assistant] tool_calls: {}", tools.join(", ")),
                     max_chars,

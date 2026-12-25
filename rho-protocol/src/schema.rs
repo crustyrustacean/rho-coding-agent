@@ -130,12 +130,11 @@ fn params_spec<T: JsonSchema>() -> Value {
     let required: Vec<String> = schema
         .get("required")
         .and_then(Value::as_array)
-        .map(|a| {
+        .map_or_default(|a| {
             a.iter()
                 .filter_map(|v| v.as_str().map(str::to_owned))
                 .collect()
-        })
-        .unwrap_or_default();
+        });
 
     // Field descriptions come from doc comments via schemars; match each
     // property name to its description from the schema's own metadata.

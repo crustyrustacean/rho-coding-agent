@@ -652,8 +652,7 @@ impl SteeringSource for SteeringQueue {
     fn drain(&self) -> Vec<String> {
         self.inner
             .lock()
-            .map(|mut guard| guard.drain(..).collect())
-            .unwrap_or_default()
+            .map_or_default(|mut guard| guard.drain(..).collect())
     }
 }
 

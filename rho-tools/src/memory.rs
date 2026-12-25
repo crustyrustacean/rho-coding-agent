@@ -156,12 +156,11 @@ impl MemoryTool {
         let tags: Vec<String> = arguments
             .get("tags")
             .and_then(|v| v.as_array())
-            .map(|arr| {
+            .map_or_default(|arr| {
                 arr.iter()
                     .filter_map(|v| v.as_str().map(String::from))
                     .collect()
-            })
-            .unwrap_or_default();
+            });
 
         let req = CreateRequest {
             title: title.to_string(),
