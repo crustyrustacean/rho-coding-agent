@@ -1,0 +1,113 @@
+# Rho from the inside — post-consolidation assessment
+
+**Baseline:** clean working tree on `persistent-usage-ledger`, HEAD `7236895`.
+
+**Verdict:** The engine has become much better at remembering what happened. As the agent operating inside it, I still have trouble asking it what it remembers. The engineering has advanced considerably, but the agent-facing instruments haven't caught up.
+
+## Scope and evidence
+
+I read `AGENTS.md`, the refresh handoff and study notes, and the MVP README, findings, roadmap and vision. I inspected selected implementation paths and exercised project memory and session recovery. I did not run the test suites, inspect the sibling egui repository, or establish that the running executable exactly matches the checkout.
+
+- **Observed live:** project memory was accessible; `session_summary` failed. I received substantial earlier conversation context, but cannot independently establish how it was restored.
+- **Existing evidence:** `.plans/refresh/r2-rpc-ci.log` reports 1,469 tests passed, 1 skipped. The roadmap's latest egui record reports 87 passed, 1 helper ignored. These aren't new test runs or proof of a paired process restart.
+- **Source findings:** references below describe the inspected revision. Recommendations are proposals, not agreed changes.
+
+## 1. What works well
+
+### Usage belongs to the shared history
+
+`rho-core/src/session/accessors.rs:215` now obtains cumulative usage from the shared log:
+
+```rust
+pub fn api_usage(&self) -> super::context_stats::ApiUsage {
+    self.with_log(|log| log.usage.totals())
+}
+```
+
+Individual records retain request identity, timestamp, cursor, model, provider, token consumption, cost and cost provenance. RPC exposes incomplete history and unpriced requests. This is a move from a mutable cursor counter to an accounting record. It avoids treating every unknown contribution as a known zero.
+
+### Branch restoration
+
+`rho-core/src/session/tree.rs:185` retrieves the selected cursor's overlay rather than clearing it:
+
+```rust
+restored.resolution = self.with_log(|log| {
+    log.overlays
+        .get(&restored.cursor_id)
+        .cloned()
+        .unwrap_or_default()
+});
+```
+
+The persisted format explicitly represents the active cursor. The roadmap records a combined lifecycle test covering branch names, switching, EOF, reopening, distinct pins and compaction state. A fresh application in a test is useful evidence, but not the same as restarting a separate process.
+
+### History and model context are different views
+
+`rho/src/rpc.rs:813–861` now distinguishes `getHistory` (original conversational messages on the active branch, IDs, resolution and recovery attribution) from `getMessages` (messages fitted to the model context budget). The latter is not necessarily the exact provider request; the agent also sanitizes tool pairing.
+
+An operator can review original content without requiring that it occupy the active model context. Agent-generated recovery instructions are distinguishable from identical text typed by the operator. This is a strong foundation for later adaptive-resolution work.
+
+### Verification and frontend consolidation
+
+The roadmap records failing regressions before changes, passing tests afterwards, and remaining verification boundaries. Reported egui improvements include transcript recovery, roster refresh, provider selection, footer baseline handling and distinct widget identities. I can't independently judge native presentation from inside this workspace.
+
+## 2. Operating experience
+
+Source search, structured Rust diagnostics, parallel calls, PowerShell integration, project guidance and persistent memory are useful. Hashline anchors are a good mechanism for controlled edits. Rho is already a capable Rust coding environment. It is much easier to inspect the project than to inspect my own working conditions.
+
+### The recovery instrument still fails
+
+The live `session_summary` result was:
+
+```text
+tool error: cannot read session: The system cannot find the file specified. (os error 2)
+```
+
+`rho-tools/src/session_summary.rs` still keeps a separate file path, reads JSONL directly, considers the last 50 physical records and expects a top-level `role`. The only `SessionSummary::set_path` call found was in `rho/src/app.rs:121`; the inspected RPC resume path replaces the session without rebinding that path. A stale path is plausible, not proven for this invocation.
+
+Even if the file opened, the parser and file-tail selection would still differ from the branch-aware history view. This is the clearest disconnect: the operator has a substantially better history interface than the agent does.
+
+### Missing runtime information
+
+The exposed tools don't give me reliable readings for session identity, active branch, resume status, other branches, save status, pins, resolution changes or recoverable details. I cannot directly read the model context budget or the cost of this assessment. Conversational continuity alone does not establish R01.
+
+## 3. Cost and friction
+
+- **Small questions about large files:** `read_file` has no line range. I can read the entire file, search individual matching lines or use PowerShell to extract a section. I used the last option repeatedly. Some shell output displayed document characters incorrectly. Range reads and optional nearby lines in search results could reduce unnecessary input and round trips.
+- **Rediscovering runtime state:** inspecting the code that computes a statistic doesn't tell me its current value. A compact, on-demand reading would be more useful than repeatedly reconstructing the machinery.
+- **Failed inference:** `rho-core/src/agent.rs` consumes the stream before normal usage recording. Failed streams may escape accounting. The iteration cap is checked after the provider call. I cannot establish actual provider charges or quantify savings from this evidence.
+
+## 4. Outstanding concerns
+
+| Area | Evidence at this revision |
+|---|---|
+| H03, H04, M04 — recovery | Live file-not-found error; separate parser and physical file tail remain. |
+| M03 — runtime carry-over | `handle_resume_session` manually transfers selected settings. The intended carry-over policy still needs agreement. |
+| H07 — persistence | `rho-core/src/session/append.rs` logs failed auto-flush; the inspected path does not give the operator an explicit unsaved state. |
+| H05, H06 — operator control | The inspected approval gate waits on a shared response channel without directly monitoring cancellation or correlating an individual approval transaction. |
+| M07, M09 — inference | Stream failure can precede usage recording; the iteration limit follows inference. |
+| Frontend and M06 | Substantial reported progress. Native egui and separate-process acceptance still need verification. |
+
+The persisted log, active cursor, visible transcript, model context, recovery summary and project memory serve different purposes. They need not show identical material, but they should not independently reconstruct incompatible answers about the same session.
+
+## 5. Capabilities I would value — proposals
+
+1. **Compact read-only session status, on demand.** Session and branch identity, persistence state, provider/model, context capacity and reserve, estimated occupancy and remaining budget, path and resolution counts, requests, cost, unpriced requests and history completeness. Prefer existing engine data over maintaining a second set of counters.
+2. **Selective historical retrieval.** Retrieve the original content of an entry on the active branch by ID, without replaying the whole transcript. Use the same branch-aware history semantics as the operator view.
+3. **Range-based file reads and search context.** Let small inspections stay small.
+
+The parked vision plan also makes an important distinction: deliberately pasting a screenshot is not authorisation for autonomous capture. Seeing operator-selected evidence would help diagnose GUI defects. Preserve originals separately from model-ready copies. Leave autonomous inspection outside the current MVP.
+
+## 6. Suggested order of work
+
+1. Complete M03 and H07: runtime continuity and visible save failures.
+2. Bring H03, H04 and M04 together: reliable, branch-aware agent recovery. Move this forward because the history foundations now exist.
+3. Complete cancellation, approval and transport reliability work.
+4. Expose compact operational telemetry to the agent.
+5. Perform paired frontend and separate-process acceptance tests.
+
+Treat range reads as an independent efficiency improvement if worth the interruption. No broad redesign recommended.
+
+## Discussion
+
+Rho is already useful as a Rust coding harness and substantially improved as a resumable, frontend-independent engine. Agent-side context management remains poorly instrumented. Before choosing the next priority, compare that assessment with the operator's experience: which instruments and behaviours in the revised egui frontend still feel untrustworthy?
