@@ -361,21 +361,22 @@ fn requires_max_completion_tokens(model: &str) -> bool {
     is_o_series(model) || is_gpt5_or_later(model)
 }
 
-/// Resolve the `reasoning_effort` to send on a chat-completions request.
-///
-/// The gpt-5 family disallows `reasoning_effort` together with function tools
-/// on `/v1/chat/completions`: the API requires `"none"`, and omitting the
-/// parameter is insufficient because gpt-5.6 defaults to reasoning-on and
-/// still rejects the request. When function tools are present, force `"none"`
-/// for gpt-5+ models; otherwise honor the configured value. The o-series
-/// supports `reasoning_effort` with tools and keeps its configured value.
+/// Keep the GPT-5 tool workaround separate from completion-token routing.
+/// GPT-6.3 Astra requires reasoning, so an explicit `none` must not be sent.
+/// Leave the effort unspecified to use the endpoint default when appropriate.
 fn resolve_reasoning_effort(
     model: &str,
     has_tools: bool,
     configured: Option<&str>,
 ) -> Option<String> {
-    if has_tools && is_gpt5_or_later(model) {
+    let basename = model_basename(model).to_ascii_lowercase();
+    let family = basename
+        .strip_prefix("gpt-")
+        .and_then(|v| v.split(['.', '-', ':']).next());
+    if has_tools && family == Some("5") {
         Some("none".to_string())
+    } else if basename.starts_with("gpt-6.3-astra") && configured == Some("none") {
+        None
     } else {
         configured.map(std::borrow::ToOwned::to_owned)
     }
@@ -1144,6 +1145,24 @@ mod tests {
         // `o`-prefixed but not an o-series reasoning model
         assert!(!requires_max_completion_tokens("orca-mini"));
         assert!(!requires_max_completion_tokens("opt-125m"));
+    }
+
+    #[test]
+    fn astra_with_tools_never_disables_required_reasoning() {
+        for model in [
+            "openai/gpt-6.3-astra",
+            "gpt-6.3-astra",
+            "openai/gpt-6.3-astra:batch",
+        ] {
+            assert_eq!(resolve_reasoning_effort(model, true, None), None);
+            assert_eq!(
+                resolve_reasoning_effort(model, true, Some("medium")).as_deref(),
+                Some("medium")
+            );
+            assert_eq!(resolve_reasoning_effort(model, true, Some("none")), None);
+            assert!(requires_max_completion_tokens(model));
+        }
+        assert_eq!(resolve_reasoning_effort("gpt-7", true, None), None);
     }
 
     #[test]

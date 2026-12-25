@@ -6322,8 +6322,8 @@ pub fn built_in_models() -> Vec<Model> {
                 cache_write: 10.0,
             },
             thinking: ModelThinking {
-                supported: false,
-                format: None,
+                supported: true,
+                format: Some("openai".to_string()),
             },
         },
         Model {
@@ -6343,8 +6343,8 @@ pub fn built_in_models() -> Vec<Model> {
                 cache_write: 5.0,
             },
             thinking: ModelThinking {
-                supported: false,
-                format: None,
+                supported: true,
+                format: Some("openai".to_string()),
             },
         },
         Model {

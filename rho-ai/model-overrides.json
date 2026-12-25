@@ -34,6 +34,14 @@
     "thinking_format": "deepseek"
   },
 
+  "openai/gpt-6.3-astra": {
+    "thinking": true,
+    "thinking_format": "openai"
+  },
+  "openai/gpt-6.3-astra:batch": {
+    "thinking": true,
+    "thinking_format": "openai"
+  },
   "openai/o3": {
     "thinking": true,
     "thinking_format": "openai"
