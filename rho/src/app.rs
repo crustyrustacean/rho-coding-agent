@@ -61,9 +61,8 @@ impl App {
         // ── Host: memory + built-in tools ───────────────────────────────
         let mut tool_registry = ToolRegistry::new();
         let memory = open_memory(&sandbox, &config).await;
-        let session_path_holder =
-            register_all(&mut tool_registry, sandbox.clone(), &config, memory.clone())
-                .context("no PowerShell found on PATH — install PowerShell 7+ (pwsh) or ensure Windows PowerShell (powershell) is available")?;
+        register_all(&mut tool_registry, sandbox.clone(), &config, memory.clone())
+            .context("no PowerShell found on PATH — install PowerShell 7+ (pwsh) or ensure Windows PowerShell (powershell) is available")?;
 
         // ── Host: context files (headless: auto-deny untrusted) + prompt ──
         let context_files = scan_context_files(&sandbox);
@@ -115,10 +114,7 @@ impl App {
                 P::session_resumed(&path);
             }
         } else if let Some(path) = agent.session().save_path() {
-            // Persisted mode (ephemeral has no save_path). Link the
-            // SessionSummary tool to the new file and hint at prior sessions.
             P::session_created(&path);
-            rho_tools::SessionSummary::set_path(&session_path_holder, path.clone());
             let previous = rho_core::list_sessions(&agent.session().header().cwd);
             if !previous.is_empty() {
                 P::previous_sessions_hint(previous.len());

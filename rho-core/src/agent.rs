@@ -954,7 +954,7 @@ impl LoopContext<'_> {
         let result = match self
             .params
             .registry
-            .execute(&call, self.params.cancel.clone())
+            .execute_in_session(&call, self.params.cancel.clone(), self.session)
             .await
         {
             Ok(r) => r,

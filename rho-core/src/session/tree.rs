@@ -34,7 +34,43 @@ pub struct PathEntry {
     pub resolution: EntryResolution,
 }
 
+/// An original conversational message with its active-branch metadata.
+pub struct HistoryEntry {
+    /// Stable identity in the shared log.
+    pub id: EntryId,
+    /// Effective resolution on this branch.
+    pub resolution: EntryResolution,
+    /// Original text or tool exchange, before context fitting.
+    pub message: crate::ChatMessage,
+    /// Whether the agent, rather than the operator, generated this user-role message.
+    pub agent_recovery: bool,
+}
+
 impl Cursor {
+    /// Walk visible messages newest first. Callers can stop early without cloning
+    /// the entire path. Internal records and system instructions are omitted.
+    pub fn history_newest_first(&self) -> impl Iterator<Item = HistoryEntry> + '_ {
+        use crate::ChatMessage;
+        self.walk_to_root().filter_map(|path| {
+            let (message, agent_recovery) = match path.entry.payload {
+                EntryPayload::Message(ChatMessage::System { .. }) => return None,
+                EntryPayload::Message(message) => (message, false),
+                EntryPayload::CustomMessage { kind, content }
+                    if kind == crate::agent::RECOVERY_MESSAGE_KIND =>
+                {
+                    (ChatMessage::User { content }, true)
+                }
+                _ => return None,
+            };
+            Some(HistoryEntry {
+                id: path.entry.id,
+                resolution: path.resolution,
+                message,
+                agent_recovery,
+            })
+        })
+    }
+
     // ── Tree navigation ──────────────────────────────────────────────────
 
     /// Return all entries in append order (root → leaf).
@@ -62,35 +98,29 @@ impl Cursor {
     /// a non-existent entry), the walk stops at the last reachable entry
     /// and a `warn!` is emitted.
     pub fn path_to_root(&self) -> Vec<PathEntry> {
-        let Some(mut current_id) = self.leaf.clone() else {
-            return Vec::new();
-        };
+        self.walk_to_root().collect()
+    }
 
-        let mut path = Vec::new();
+    /// Clone one entry at a time, releasing the log lock before yielding it.
+    fn walk_to_root(&self) -> impl Iterator<Item = PathEntry> + '_ {
+        let mut next = self.leaf.clone();
         let mut seen = std::collections::HashSet::new();
-
-        loop {
+        std::iter::from_fn(move || {
+            let current_id = next.take()?;
             let Some(entry) = self.with_log(|log| log.entries.get(&current_id).cloned()) else {
                 warn!(id = %current_id, "path_to_root: entry not found, tree may be corrupt");
-                break;
+                return None;
             };
 
             if !seen.insert(entry.id.clone()) {
                 warn!(id = %current_id, "path_to_root: cycle detected, stopping");
-                break;
+                return None;
             }
 
             let resolution = self.resolution_of(&entry.id);
-            let parent_id = entry.parent_id.clone();
-            path.push(PathEntry { entry, resolution });
-
-            match &parent_id {
-                Some(parent_id) => current_id = parent_id.clone(),
-                None => break, // reached root
-            }
-        }
-
-        path
+            next.clone_from(&entry.parent_id);
+            Some(PathEntry { entry, resolution })
+        })
     }
 
     /// The leaf-to-root path in chronological order (oldest first), with each

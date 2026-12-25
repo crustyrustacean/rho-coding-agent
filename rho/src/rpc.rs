@@ -811,25 +811,16 @@ async fn handle_get_state(app: &App, id: &Value, transport: &dyn Transport) {
 
 /// Read the operator transcript before model-context filtering or compaction.
 async fn handle_get_history(app: &App, id: &Value, transport: &dyn Transport) {
-    use rho_core::{EntryPayload, EntryResolution};
+    use rho_core::EntryResolution;
 
     let session = app.agent.session();
-    let entries = session
-        .path_entries()
-        .into_iter()
-        .filter_map(|path| {
-            let mut entry = match path.entry.payload {
-                EntryPayload::Message(ChatMessage::System { .. }) => return None,
-                EntryPayload::Message(message) => message_to_json(&message),
-                EntryPayload::CustomMessage { kind, content }
-                    if kind == rho_core::agent::RECOVERY_MESSAGE_KIND =>
-                {
-                    let mut recovery = message_to_json(&ChatMessage::User { content });
-                    recovery["origin"] = Value::from("agentRecovery");
-                    recovery
-                }
-                _ => return None,
-            };
+    let mut entries: Vec<_> = session
+        .history_newest_first()
+        .map(|path| {
+            let mut entry = message_to_json(&path.message);
+            if path.agent_recovery {
+                entry["origin"] = Value::from("agentRecovery");
+            }
             let resolution = match path.resolution {
                 EntryResolution::Full => "full",
                 EntryResolution::Pinned => "pinned",
@@ -838,11 +829,12 @@ async fn handle_get_history(app: &App, id: &Value, transport: &dyn Transport) {
                 EntryResolution::Outlined { .. } => "outlined",
                 EntryResolution::Summarized { .. } => "summarized",
             };
-            entry["entryId"] = Value::String(path.entry.id.to_string());
+            entry["entryId"] = Value::String(path.id.to_string());
             entry["resolution"] = Value::from(resolution);
-            Some(entry)
+            entry
         })
         .collect();
+    entries.reverse();
     let history = GetHistoryResult {
         cursor_id: session.cursor_id().to_string(),
         entries,
@@ -1410,7 +1402,10 @@ mod tests {
     }
 
     async fn rpc_run(client: MockChatClient, registry: ToolRegistry, lines: &[&str]) -> Vec<Value> {
-        let app = test_app(client, registry);
+        rpc_run_app(test_app(client, registry), lines).await
+    }
+
+    async fn rpc_run_app(app: App, lines: &[&str]) -> Vec<Value> {
         let stdin_data = lines.join("\n") + "\n";
         let reader = Cursor::new(stdin_data.as_bytes().to_vec());
         let writer = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -3291,6 +3286,42 @@ mod tests {
         .await;
         assert_eq!(recorder.take_response()["error"]["code"], INTERNAL_ERROR);
         assert_eq!(app.agent.session().cursor_id(), original);
+    }
+
+    /// Recovery must follow the active cursor even when no JSONL file exists.
+    #[tokio::test]
+    async fn session_summary_follows_named_in_memory_branch() {
+        let mut registry = ToolRegistry::new();
+        registry.register(Box::new(rho_tools::SessionSummary));
+        let client = MockChatClient::new(vec![
+            tool_call_events("c1", "session_summary", "{}"),
+            text_events("done"),
+        ]);
+        let mut app = test_app(client, registry);
+        let session = app.agent.session_mut();
+        assert!(session.save_path().is_none());
+        session.append_user_message("shared requirement");
+        let branch = session.fork().unwrap().cursor_id().to_string();
+        session.append_user_message("sibling only");
+        session.name_cursor(&branch, "tea-room").unwrap();
+        let switched = branch_request(&mut app, "switchBranch", json!({"cursorId":branch})).await;
+        assert_eq!(switched["result"]["cursorId"], branch);
+        app.agent.session_mut().append_user_message("active only");
+
+        let events = rpc_run_app(
+            app,
+            &[r#"{"jsonrpc":"2.0","method":"prompt","params":{"message":"summarise"},"id":1}"#],
+        )
+        .await;
+        let results = events_of_type(&events, "tool/result");
+        assert_eq!(results.len(), 1, "{events:#?}");
+        let result = &results[0]["params"];
+        assert_eq!(result["is_error"], false, "{result}");
+        let output = result["output"].as_str().unwrap();
+        assert!(output.contains("tea-room"), "{output}");
+        assert!(output.contains("shared requirement"), "{output}");
+        assert!(output.contains("active only"), "{output}");
+        assert!(!output.contains("sibling only"), "{output}");
     }
 
     /// A system-only session has model context but no operator transcript.

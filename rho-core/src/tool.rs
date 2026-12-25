@@ -125,6 +125,31 @@ pub enum ToolOutcome {
 
 // ── Tool trait ────────────────────────────────────────────────────────────────
 
+/// Read-only view of the branch executing a tool. No log lock is held across awaits.
+pub struct ToolContext<'a> {
+    /// Borrow only for this execution, never store the cursor in the registry.
+    cursor: &'a crate::Cursor,
+}
+
+impl ToolContext<'_> {
+    /// Active branch identity and optional operator-assigned label.
+    pub fn branch(&self) -> (String, Option<String>) {
+        let id = self.cursor.cursor_id().to_string();
+        let name = self.cursor.with_log(|log| {
+            log.cursors
+                .iter()
+                .find(|state| state.id == id)
+                .and_then(|state| state.name.clone())
+        });
+        (id, name)
+    }
+
+    /// Original messages on this branch, newest first, fetched on demand.
+    pub fn history(&self) -> impl Iterator<Item = crate::session::tree::HistoryEntry> + '_ {
+        self.cursor.history_newest_first()
+    }
+}
+
 /// The interface all rho tools must implement.
 ///
 /// # Dyn-compatibility
@@ -160,6 +185,16 @@ pub trait Tool: Send + Sync {
         arguments: serde_json::Value,
         cancel: CancellationToken,
     ) -> Result<ToolOutcome>;
+
+    /// Run with a borrowed session view. Ordinary tools use their existing implementation.
+    async fn execute_with_context(
+        &self,
+        arguments: serde_json::Value,
+        cancel: CancellationToken,
+        _context: ToolContext<'_>,
+    ) -> Result<ToolOutcome> {
+        self.execute(arguments, cancel).await
+    }
 }
 
 // ── ToolRegistry ──────────────────────────────────────────────────────────────
@@ -259,13 +294,40 @@ impl ToolRegistry {
         call: &ModelToolCall,
         cancel: CancellationToken,
     ) -> Result<ToolResult> {
+        self.dispatch(call, cancel, None).await
+    }
+
+    /// Agent execution supplies the cursor that owns this particular call.
+    pub(crate) async fn execute_in_session(
+        &self,
+        call: &ModelToolCall,
+        cancel: CancellationToken,
+        cursor: &crate::Cursor,
+    ) -> Result<ToolResult> {
+        self.dispatch(call, cancel, Some(ToolContext { cursor }))
+            .await
+    }
+
+    /// Share argument decoding and outcome handling with standalone callers.
+    async fn dispatch(
+        &self,
+        call: &ModelToolCall,
+        cancel: CancellationToken,
+        context: Option<ToolContext<'_>>,
+    ) -> Result<ToolResult> {
         let name = call.function.name.clone();
         let tool = self
             .get_by_name(&name)
             .ok_or_else(|| crate::error::RhoError::ToolNotFound(name.to_string()))?;
 
         let arguments: serde_json::Value = serde_json::from_str(&call.function.arguments)?;
-        let outcome = tool.execute(arguments, cancel).await?;
+        let outcome = match context {
+            Some(context) => {
+                tool.execute_with_context(arguments, cancel, context)
+                    .await?
+            }
+            None => tool.execute(arguments, cancel).await?,
+        };
 
         match outcome {
             ToolOutcome::Immediate(result) => Ok(result),

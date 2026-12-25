@@ -40,10 +40,7 @@ pub mod wait_for;
 pub use session_summary::SessionSummary;
 
 use rho_memory::Memory;
-pub type SessionPathHolder = Arc<Mutex<Option<PathBuf>>>;
-
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 pub use crate::edit::EditFile;
 pub use crate::error::{ToolError, ToolResult};
@@ -74,7 +71,7 @@ pub fn register_all(
     root: SandboxRoot,
     config: &rho_core::RhoConfig,
     memory: Option<Arc<Memory>>,
-) -> ToolResult<SessionPathHolder> {
+) -> ToolResult<()> {
     registry.register(Box::new(ReadFile { root: root.clone() }));
     registry.register(Box::new(BatchRead { root: root.clone() }));
     registry.register(Box::new(WriteFile { root: root.clone() }));
@@ -141,7 +138,6 @@ pub fn register_all(
     }
 
     // Session summary tool (context recovery)
-    let (session_summary, path_holder) = SessionSummary::new();
-    registry.register(Box::new(session_summary));
-    Ok(path_holder)
+    registry.register(Box::new(SessionSummary));
+    Ok(())
 }

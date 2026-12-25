@@ -1,52 +1,18 @@
-//! Session summary tool — reads the current session JSONL and returns a
-//! compressed numbered history for context recovery.
+//! Bounded recovery view of the executing branch, independent of persistence.
 
 use crate::error::ToolError;
 use async_trait::async_trait;
-use rho_core::CancellationToken;
-use rho_core::tool::{Tool, ToolOutcome, ToolResult};
-use rho_core::{ToolName, ToolRisk};
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use rho_core::session::tree::HistoryEntry;
+use rho_core::tool::{Tool, ToolContext, ToolOutcome, ToolResult};
+use rho_core::{CancellationToken, ChatMessage, ContentBlock, ToolName, ToolRisk};
 
-/// Maximum number of entry summaries to include (to avoid blowing context).
+/// Count conversational messages, not physical log records.
 const MAX_SUMMARIES: usize = 50;
-/// Maximum characters per entry summary line.
+/// Keep individual previews short, even for large tool results.
 const MAX_LINE_CHARS: usize = 200;
 
-/// Tool that reads the current session's JSONL file and returns a compressed
-/// numbered history. This is the context-recovery safety net — when the agent
-/// loses track of its task (due to context eviction), it can call this tool
-/// to get a condensed view of everything that happened.
-///
-/// The session JSONL path is injected via an `Arc<Mutex<Option<PathBuf>>>`
-/// that is set after session creation. If the path is not set or the file
-/// is unreadable, the tool returns an error.
-pub struct SessionSummary {
-    /// Shared holder for the session JSONL path, set after session creation.
-    session_path: Arc<Mutex<Option<PathBuf>>>,
-}
-
-impl SessionSummary {
-    /// Create a new session summary tool.
-    ///
-    /// Returns the shared path holder that must be set after session creation
-    /// by cloning the `Arc` and calling `set_path`.
-    pub fn new() -> (Self, Arc<Mutex<Option<PathBuf>>>) {
-        let path_holder = Arc::new(Mutex::new(None));
-        let tool = Self {
-            session_path: Arc::clone(&path_holder),
-        };
-        (tool, path_holder)
-    }
-
-    /// Set the session JSONL path (called after session creation).
-    pub fn set_path(holder: &Arc<Mutex<Option<PathBuf>>>, path: PathBuf) {
-        if let Ok(mut p) = holder.lock() {
-            *p = Some(path);
-        }
-    }
-}
+/// Stateless: the registry supplies the active branch at execution time.
+pub struct SessionSummary;
 
 #[async_trait]
 impl Tool for SessionSummary {
@@ -55,17 +21,11 @@ impl Tool for SessionSummary {
     }
 
     fn description(&self) -> &str {
-        "Read the current session's compressed history. Returns a numbered \
-         list of all conversation turns (user messages, tool calls, tool results) \
-         with one-line summaries. Use this when you have lost track of what \
-         happened earlier in the conversation, to recover your context."
+        "Recover the active branch name and ID and up to 50 recent messages in chronological order, with one-line previews of messages, tool calls and results."
     }
 
     fn parameters_schema(&self) -> serde_json::Value {
-        serde_json::json!({
-            "type": "object",
-            "properties": {}
-        })
+        serde_json::json!({"type": "object", "properties": {}})
     }
 
     fn risk(&self) -> ToolRisk {
@@ -77,235 +37,116 @@ impl Tool for SessionSummary {
         _arguments: serde_json::Value,
         _cancel: CancellationToken,
     ) -> rho_core::Result<ToolOutcome> {
-        let path = self
-            .session_path
-            .lock()
-            .ok()
-            .and_then(|p| p.clone())
-            .ok_or_else(|| ToolError::Internal {
-                message: "session path not configured".into(),
-            })?;
+        Err(ToolError::Internal {
+            message: "session_summary requires an active session".into(),
+        }
+        .into())
+    }
 
-        let content = std::fs::read_to_string(&path).map_err(|e| ToolError::Internal {
-            message: format!("cannot read session: {e}"),
-        })?;
-
-        let summaries = parse_jsonl_summaries(&content, MAX_SUMMARIES, MAX_LINE_CHARS);
-
-        let output = if summaries.is_empty() {
-            "Session is empty (no entries).".to_string()
-        } else {
-            format!(
-                "Session history ({} entries, showing last {}):\n{}",
-                content.lines().count(),
-                summaries.len(),
-                summaries.join("\n")
-            )
-        };
-
+    async fn execute_with_context(
+        &self,
+        _arguments: serde_json::Value,
+        _cancel: CancellationToken,
+        context: ToolContext<'_>,
+    ) -> rho_core::Result<ToolOutcome> {
+        let (id, name) = context.branch();
+        let name = preview(name.as_deref().unwrap_or("(unnamed)").chars());
+        let output = format!("Branch: {name} ({id})\n{}", summarize(context.history()));
         Ok(ToolOutcome::Immediate(ToolResult::success(output)))
     }
 }
 
-/// Parse a JSONL session file into one-line summaries.
-///
-/// Each entry is rendered as:
-/// ```text
-/// N. [role] summary_text
-/// ```
-/// where `N` is the entry number, `role` is the message/tool role, and
-/// `summary_text` is a truncated one-line description.
-fn parse_jsonl_summaries(content: &str, max_entries: usize, max_line: usize) -> Vec<String> {
-    let lines: Vec<&str> = content.lines().collect();
-    let total = lines.len();
-    let skip = total.saturating_sub(max_entries);
-
-    let mut summaries = Vec::with_capacity(max_entries);
-    for (i, line) in lines.iter().enumerate().skip(skip) {
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-
-        let summary = if let Ok(entry) = serde_json::from_str::<serde_json::Value>(trimmed) {
-            format_entry_summary(&entry, max_line)
-        } else {
-            "(parse error)".to_string()
-        };
-
-        summaries.push(format!("{:>4}. {summary}", i + 1));
+/// Materialise previews only, reversing the bounded tail for reading order.
+fn summarize(history: impl Iterator<Item = HistoryEntry>) -> String {
+    let mut lines: Vec<_> = history.take(MAX_SUMMARIES).map(summary_line).collect();
+    if lines.is_empty() {
+        return "No conversational messages.".into();
     }
-
-    summaries
+    lines.reverse();
+    lines.join("\n")
 }
 
-/// Format a single JSONL entry as a one-line summary.
-fn format_entry_summary(entry: &serde_json::Value, max_chars: usize) -> String {
-    let role = entry
-        .get("role")
-        .and_then(|v| v.as_str())
-        .unwrap_or("unknown");
-
-    match role {
-        "system" => "[sys] system prompt".to_string(),
-        "user" => {
-            let text = extract_text(entry, 150);
-            truncate(&format!("[user] {text}"), max_chars)
+/// Preserve stable IDs and distinguish engine recovery from operator input.
+fn summary_line(entry: HistoryEntry) -> String {
+    let (role, content) = match entry.message {
+        ChatMessage::User { content } if entry.agent_recovery => ("agent recovery", content),
+        ChatMessage::User { content } => ("user", content),
+        ChatMessage::Assistant { tool_calls, .. } if !tool_calls.is_empty() => {
+            let names = tool_calls.iter().map(|call| &*call.function.name);
+            let names = names.collect::<Vec<_>>().join(", ");
+            return preview(format!("{} [assistant] tool_calls: {names}", entry.id).chars());
         }
-        "assistant" => {
-            if entry.get("tool_calls").is_some() {
-                let tools: Vec<String> = entry
-                    .get("tool_calls")
-                    .and_then(|v| v.as_array())
-                    .map_or_default(|arr| {
-                        arr.iter()
-                            .filter_map(|tc| {
-                                tc.get("function")
-                                    .and_then(|f| f.get("name"))
-                                    .and_then(|n| n.as_str())
-                                    .map(String::from)
-                            })
-                            .collect()
-                    });
-                truncate(
-                    &format!("[assistant] tool_calls: {}", tools.join(", ")),
-                    max_chars,
-                )
-            } else {
-                let text = extract_text(entry, 150);
-                truncate(&format!("[assistant] {text}"), max_chars)
-            }
+        ChatMessage::Assistant { content, .. } => ("assistant", content),
+        ChatMessage::Tool {
+            tool_call_id,
+            content,
+        } => {
+            let prefix = format!("{} [tool:{tool_call_id}] ", entry.id);
+            return message_preview(&prefix, &content);
         }
-        "tool" => {
-            let tool_name = entry
-                .get("tool_call_id")
-                .and_then(|v| v.as_str())
-                .unwrap_or("?");
-            let status = if entry
-                .get("content")
-                .and_then(|c| c.as_array())
-                .and_then(|a| a.first())
-                .and_then(|b| b.get("type"))
-                .and_then(|t| t.as_str())
-                == Some("error")
-            {
-                "ERROR"
-            } else {
-                "ok"
-            };
-            truncate(&format!("[tool:{tool_name}] {status}"), max_chars)
-        }
-        _ => truncate(&format!("[{role}] entry"), max_chars),
-    }
+        ChatMessage::System { .. } => unreachable!("history excludes system messages"),
+    };
+    message_preview(&format!("{} [{role}] ", entry.id), &content)
 }
 
-/// Extract text content from a message entry.
-fn extract_text(entry: &serde_json::Value, max_chars: usize) -> String {
-    entry
-        .get("content")
-        .and_then(|c| {
-            if c.is_string() {
-                c.as_str().map(String::from)
-            } else if let Some(arr) = c.as_array() {
-                let texts: Vec<&str> = arr
-                    .iter()
-                    .filter_map(|block| {
-                        if block.get("type")?.as_str()? == "text" {
-                            block.get("text")?.as_str()
-                        } else {
-                            None
-                        }
-                    })
-                    .collect();
-                Some(texts.join(" ").chars().take(max_chars).collect())
-            } else {
-                None
-            }
-        })
-        .unwrap_or_else(|| "(no text)".to_string())
+/// Include a bounded preview of the original message blocks.
+fn message_preview(prefix: &str, content: &[ContentBlock]) -> String {
+    let text = content
+        .iter()
+        .flat_map(|ContentBlock::Text { text }| text.chars());
+    preview(prefix.chars().chain(text))
 }
 
-/// Truncate a string to at most `max_chars`, adding "…" if truncated.
-fn truncate(s: &str, max_chars: usize) -> String {
-    if s.len() <= max_chars {
-        s.to_string()
-    } else {
-        let end = max_chars.saturating_sub(1);
-        // Find a clean char boundary
-        let mut i = end;
-        while i > 0 && !s.is_char_boundary(i) {
-            i -= 1;
-        }
-        format!("{}…", &s[..i])
+/// Truncate on character boundaries without scanning the rest of a long message.
+fn preview(mut chars: impl Iterator<Item = char>) -> String {
+    let mut line: String = chars
+        .by_ref()
+        .take(MAX_LINE_CHARS)
+        .map(|c| if c.is_whitespace() { ' ' } else { c })
+        .collect();
+    if chars.next().is_some() {
+        line.pop();
+        line.push('…');
     }
+    line
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rho_core::Session;
 
     #[test]
-    fn parse_jsonl_returns_numbered_summaries() {
-        let jsonl = r#"{"role":"user","content":"hello"}
-{"role":"assistant","content":"hi there"}
-"#;
-        let summaries = parse_jsonl_summaries(jsonl, 50, 200);
-        assert_eq!(summaries.len(), 2);
-        assert!(summaries[0].contains("[user]"));
-        assert!(summaries[0].contains("hello"));
-        assert!(summaries[0].contains("1."));
-        assert!(summaries[1].contains("[assistant]"));
-    }
-
-    #[test]
-    fn parse_jsonl_limits_to_max_entries() {
-        let lines: Vec<String> = (0..100)
-            .map(|i| format!("{{\"role\":\"user\",\"content\":\"msg {i}\"}}"))
-            .collect();
-        let jsonl = lines.join("\n");
-        let summaries = parse_jsonl_summaries(&jsonl, 10, 200);
-        assert_eq!(summaries.len(), 10);
-        // Should show the last 10 entries (90-99)
-        assert!(summaries[0].contains("msg 90"));
-        assert!(summaries[9].contains("msg 99"));
-    }
-
-    #[test]
-    fn parse_jsonl_handles_tool_calls() {
-        let jsonl = r#"{"role":"assistant","tool_calls":[{"id":"c1","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"x\"}"}}]}
-{"role":"tool","tool_call_id":"c1","content":[{"type":"text","text":"file contents here"}]}
-"#;
-        let summaries = parse_jsonl_summaries(jsonl, 50, 200);
-        assert_eq!(summaries.len(), 2);
-        assert!(summaries[0].contains("tool_calls: read_file"));
-        assert!(summaries[1].contains("[tool:c1]"));
-        assert!(summaries[1].contains("ok"));
-    }
-
-    #[test]
-    fn format_entry_summary_truncates_long_text() {
-        let entry = serde_json::json!({
-            "role": "user",
-            "content": "a".repeat(300)
-        });
-        let summary = format_entry_summary(&entry, 100);
-        assert!(
-            summary.len() <= 102,
-            "summary should be capped at max_chars + ellipsis, got {} chars: {}",
-            summary.len(),
-            summary
+    fn summary_uses_recent_messages_in_order_without_system_text() {
+        let mut session = Session::in_memory("test", Some("private"), vec![], ".");
+        assert_eq!(
+            summarize(session.history_newest_first()),
+            "No conversational messages."
         );
-        assert!(summary.ends_with('…'));
+        for i in 0..=MAX_SUMMARIES {
+            session.append_user_message(&format!("message {i}"));
+        }
+        let summary = summarize(session.history_newest_first());
+        assert_eq!(summary.lines().count(), MAX_SUMMARIES);
+        assert!(summary.lines().next().unwrap().ends_with("message 1"));
+        assert!(summary.ends_with("message 50"));
+        assert!(!summary.contains("private"));
     }
 
     #[test]
-    fn session_summary_execute_returns_error_without_path() {
-        let (tool, _holder) = SessionSummary::new();
-        let rt = tokio::runtime::Runtime::new().unwrap();
-        let result = rt.block_on(async {
-            tool.execute(serde_json::Value::Null, CancellationToken::new())
-                .await
-        });
+    fn preview_keeps_one_unicode_line() {
+        let text = format!("a\nb{}", "茶".repeat(MAX_LINE_CHARS));
+        let line = preview(text.chars());
+        assert_eq!(line.chars().count(), MAX_LINE_CHARS);
+        assert!(line.starts_with("a b茶"));
+        assert!(line.ends_with('…'));
+    }
+
+    #[tokio::test]
+    async fn standalone_execution_requires_a_session() {
+        let result = SessionSummary
+            .execute(serde_json::Value::Null, CancellationToken::new())
+            .await;
         assert!(result.is_err());
     }
 }
