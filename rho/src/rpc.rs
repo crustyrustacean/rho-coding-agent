@@ -22,7 +22,8 @@
 //! | `abort`            | —                           | Cancel the current operation       |
 //! | `clear`            | —                           | Clear conversation history         |
 //! | `getState`         | —                           | Return model, provider, and cwd  |
-//! | `getMessages`      | —                           | Return all messages on active path |
+//! | `getMessages`      | —                           | Return fitted model context |
+//! | `getHistory`       | —                           | Return original active-branch conversation |
 //! | `setModel`         | `{model: string}`          | Switch model (`id` or `provider:id`) |
 //! | `listModels`       | —                           | List available models from providers |
 //! | `listProviders`    | —                           | List configured providers with reachability |
@@ -83,13 +84,13 @@ use rho_core::{
 };
 use rho_protocol::{
     AgentErrorParams, AgentStartParams, ApprovalRequestParams, BranchEntry, EmptyResult,
-    ForkResult, GetMessagesResult, GetStateResult, ListBranchesResult, ListModelsResult,
-    ListProvidersResult, ListSessionsResult, ListToolsResult, MessageDeltaParams, ModelEntry,
-    NameBranchParams, NameBranchResult, NewSessionResult, PromptErrorResult, PromptParams,
-    PromptResult, ProviderEntry, ReadyParams, ReasoningDeltaParams, ResumeSessionParams,
-    ResumeSessionResult, SessionEntry, SetModelParams, SetModelResult, StateChangeParams,
-    SwitchBranchParams, SwitchBranchResult, ToolCallParams, ToolDeniedParams, ToolEntry,
-    ToolResultParams, UsageContextWire, UsageDeltaWire, UsageParams, notification,
+    ForkResult, GetHistoryResult, GetMessagesResult, GetStateResult, ListBranchesResult,
+    ListModelsResult, ListProvidersResult, ListSessionsResult, ListToolsResult, MessageDeltaParams,
+    ModelEntry, NameBranchParams, NameBranchResult, NewSessionResult, PromptErrorResult,
+    PromptParams, PromptResult, ProviderEntry, ReadyParams, ReasoningDeltaParams,
+    ResumeSessionParams, ResumeSessionResult, SessionEntry, SetModelParams, SetModelResult,
+    StateChangeParams, SwitchBranchParams, SwitchBranchResult, ToolCallParams, ToolDeniedParams,
+    ToolEntry, ToolResultParams, UsageContextWire, UsageDeltaWire, UsageParams, notification,
 };
 use rho_protocol::{ReadResult, StdioTransport, Transport};
 use serde_json::{Value, json};
@@ -623,6 +624,7 @@ async fn dispatch_request(
         "newSession" => handle_new_session(app, id, &*transport).await,
         "getState" => handle_get_state(app, id, &*transport).await,
         "getMessages" => handle_get_messages(app, id, &*transport).await,
+        "getHistory" => handle_get_history(app, id, &*transport).await,
         "setModel" => match serde_json::from_value::<SetModelParams>(params) {
             Ok(p) if !p.model.is_empty() => handle_set_model(app, p, id, &*transport).await,
             _ => {
@@ -807,7 +809,48 @@ async fn handle_get_state(app: &App, id: &Value, transport: &dyn Transport) {
     .await;
 }
 
-/// Return all messages on the current session path.
+/// Read the operator transcript before model-context filtering or compaction.
+async fn handle_get_history(app: &App, id: &Value, transport: &dyn Transport) {
+    use rho_core::{EntryPayload, EntryResolution};
+
+    let session = app.agent.session();
+    let entries = session
+        .path_entries()
+        .into_iter()
+        .filter_map(|path| {
+            let mut entry = match path.entry.payload {
+                EntryPayload::Message(ChatMessage::System { .. }) => return None,
+                EntryPayload::Message(message) => message_to_json(&message),
+                EntryPayload::CustomMessage { kind, content }
+                    if kind == rho_core::agent::RECOVERY_MESSAGE_KIND =>
+                {
+                    let mut recovery = message_to_json(&ChatMessage::User { content });
+                    recovery["origin"] = Value::from("agentRecovery");
+                    recovery
+                }
+                _ => return None,
+            };
+            let resolution = match path.resolution {
+                EntryResolution::Full => "full",
+                EntryResolution::Pinned => "pinned",
+                EntryResolution::Compacted { .. } => "compacted",
+                EntryResolution::Attached => "attached",
+                EntryResolution::Outlined { .. } => "outlined",
+                EntryResolution::Summarized { .. } => "summarized",
+            };
+            entry["entryId"] = Value::String(path.entry.id.to_string());
+            entry["resolution"] = Value::from(resolution);
+            Some(entry)
+        })
+        .collect();
+    let history = GetHistoryResult {
+        cursor_id: session.cursor_id().to_string(),
+        entries,
+    };
+    send(transport, &success_response(id, history)).await;
+}
+
+/// Return the active path fitted to the model's context budget.
 async fn handle_get_messages(app: &App, id: &Value, transport: &dyn Transport) {
     let messages: Vec<Value> = app
         .agent
@@ -3248,6 +3291,184 @@ mod tests {
         .await;
         assert_eq!(recorder.take_response()["error"]["code"], INTERNAL_ERROR);
         assert_eq!(app.agent.session().cursor_id(), original);
+    }
+
+    /// A system-only session has model context but no operator transcript.
+    #[tokio::test]
+    async fn get_history_excludes_system_prompt_without_changing_get_messages() {
+        let mut app = test_app(MockChatClient::new(vec![]), echo_registry());
+        let context = branch_request(&mut app, "getMessages", json!({})).await;
+        assert_eq!(context["result"]["messages"][0]["role"], "system");
+        let history = branch_request(&mut app, "getHistory", json!({})).await;
+        assert_eq!(
+            history["result"],
+            json!({
+                "cursorId": app.agent.session().cursor_id().to_string(), "entries": []
+            })
+        );
+    }
+
+    /// Only the engine's retry gets an origin, even when the operator typed the same words.
+    #[tokio::test]
+    async fn get_history_identifies_recovery_without_guessing_from_text() {
+        let text = "Your previous response was empty. Please provide a tool call or text response and try again.";
+        let prompt = json!({"jsonrpc":"2.0","method":"prompt","params":{"message":text},"id":1});
+        let client = MockChatClient::new(vec![
+            rho_test_helpers::length_truncated_events("", ""),
+            text_events("recovered"),
+        ]);
+        let events = rpc_run(
+            client,
+            echo_registry(),
+            &[
+                &prompt.to_string(),
+                r#"{"jsonrpc":"2.0","method":"getMessages","id":2}"#,
+                r#"{"jsonrpc":"2.0","method":"getHistory","id":3}"#,
+            ],
+        )
+        .await;
+        let replies = responses(&events);
+        assert_eq!(replies[0]["result"]["reply"], "recovered");
+        let context = replies[1]["result"]["messages"].as_array().unwrap();
+        let user = json!({"role":"user","content":text});
+        assert_eq!(context.iter().filter(|msg| **msg == user).count(), 2);
+        let entries = replies[2]["result"]["entries"].as_array().unwrap();
+        assert_eq!(entries.len(), 3, "{entries:?}");
+        assert_eq!(entries[0]["role"], "user");
+        assert_eq!(entries[0]["content"], text);
+        assert!(entries[0].get("origin").is_none());
+        assert_eq!(entries[1]["role"], "user");
+        assert_eq!(entries[1]["origin"], "agentRecovery");
+        assert_eq!(entries[1]["content"], text);
+        assert_eq!(entries[1]["resolution"], "full");
+        assert_ne!(entries[0]["entryId"], entries[1]["entryId"]);
+        assert_eq!(entries[2]["role"], "assistant");
+        assert_eq!(entries[2]["content"], "recovered");
+    }
+
+    /// History must retain the recovery entry's identity and branch resolution.
+    #[tokio::test]
+    async fn get_history_restores_pinned_recovery_after_resume() {
+        let (dir, _) = rho_test_helpers::tempdir_with_sandbox();
+        let path = dir.path().join("recovery.jsonl");
+        let mut app = branch_fixture(&path);
+        let session = app.agent.session_mut();
+        let id = session.append_custom_message(
+            rho_core::agent::RECOVERY_MESSAGE_KIND.into(),
+            vec![ContentBlock::Text {
+                text: "Retry the response.".into(),
+            }],
+        );
+        session.pin_entry(&id).unwrap();
+        session.flush().unwrap();
+        drop(app);
+        let mut fresh = test_app(MockChatClient::new(vec![]), echo_registry());
+        let resumed = branch_request(&mut fresh, "resumeSession", json!({"path":path})).await;
+        assert!(resumed.get("result").is_some(), "{resumed}");
+        let history = branch_request(&mut fresh, "getHistory", json!({})).await;
+        let entries = &history["result"]["entries"];
+        assert_eq!(
+            entries[1],
+            json!({
+                "entryId": id.to_string(), "role":"user", "origin":"agentRecovery",
+                "content":"Retry the response.", "resolution":"pinned"
+            }),
+            "{entries}"
+        );
+    }
+
+    /// Other extensions remain outside the ordinary operator transcript.
+    #[tokio::test]
+    async fn get_history_excludes_unrelated_custom_messages() {
+        let mut app = test_app(MockChatClient::new(vec![]), echo_registry());
+        app.agent.session_mut().append_custom_message(
+            "other.recovery.v1".into(),
+            vec![ContentBlock::Text {
+                text: "extension only".into(),
+            }],
+        );
+        let history = branch_request(&mut app, "getHistory", json!({})).await;
+        assert_eq!(history["result"]["entries"], json!([]));
+    }
+
+    /// A recorded tool result must pair with its call, even without live notifications.
+    #[tokio::test]
+    async fn get_history_preserves_tool_correlation_and_assistant_text() {
+        let client = MockChatClient::new(vec![
+            tool_call_events("c1", "echo_tool", "{}"),
+            text_events("done"),
+        ]);
+        let events = rpc_run(
+            client,
+            echo_registry(),
+            &[
+                r#"{"jsonrpc":"2.0","method":"prompt","params":{"message":"use tool"},"id":1}"#,
+                r#"{"jsonrpc":"2.0","method":"getHistory","id":2}"#,
+            ],
+        )
+        .await;
+        let replies = responses(&events);
+        let entries = replies[1]["result"]["entries"].as_array().unwrap();
+        assert_eq!(entries.len(), 4, "{entries:?}");
+        assert_eq!(entries[0]["role"], "user");
+        assert_eq!(entries[0]["content"], "use tool");
+        assert_eq!(entries[1]["role"], "assistant");
+        assert_eq!(
+            entries[1]["toolCalls"],
+            json!([{"id":"c1","name":"echo_tool","arguments":"{}"}])
+        );
+        assert_eq!(entries[2]["role"], "tool");
+        assert_eq!(entries[2]["toolCallId"], "c1");
+        assert_eq!(entries[2]["content"], "echo");
+        assert_eq!(entries[3]["role"], "assistant");
+        assert_eq!(entries[3]["content"], "done");
+    }
+
+    /// History retains original messages on the selected path, not fitted model context.
+    #[tokio::test]
+    async fn get_history_restores_compacted_originals_without_sibling_messages() {
+        use rho_core::{EntryResolution, MechanicalCompactionStrategy};
+
+        let (dir, _) = rho_test_helpers::tempdir_with_sandbox();
+        let mut app = branch_fixture(&dir.path().join("history.jsonl"));
+        let session = app.agent.session_mut();
+        let root = session.leaf().unwrap();
+        let shared = session.append_user_message("original requirements");
+        let fork = session.fork().unwrap().cursor_id().to_string();
+        session.pin_entry(&shared).unwrap();
+        session.append_user_message("sibling only");
+
+        let switched = branch_request(&mut app, "switchBranch", json!({"cursorId": fork})).await;
+        assert_eq!(switched["result"]["cursorId"], fork);
+        let branch = app.agent.session_mut();
+        let latest = branch.append_user_message("selected branch only");
+        branch.pin_entry(&latest).unwrap();
+        let summary = branch
+            .compact_older_than(1, &MechanicalCompactionStrategy::new())
+            .await
+            .unwrap();
+        let compacted = EntryResolution::Compacted { into: summary };
+        assert_eq!(branch.resolution_of(&root), EntryResolution::Full);
+        assert_eq!(branch.resolution_of(&shared), compacted);
+        assert_eq!(branch.resolution_of(&latest), EntryResolution::Pinned);
+
+        let response = branch_request(&mut app, "getHistory", json!({})).await;
+        assert!(response.get("result").is_some(), "{response}");
+        let result = &response["result"];
+        assert_eq!(result["cursorId"], fork);
+        let entries = result["entries"].as_array().unwrap();
+        // No sibling messages, bookkeeping or synthetic summary.
+        assert_eq!(entries.len(), 3, "{entries:?}");
+        for (entry, (id, text, resolution)) in entries.iter().zip([
+            (root, "root", "full"),
+            (shared, "original requirements", "compacted"),
+            (latest, "selected branch only", "pinned"),
+        ]) {
+            assert_eq!(entry["entryId"], id.to_string());
+            assert_eq!(entry["role"], "user");
+            assert_eq!(entry["content"], text);
+            assert_eq!(entry["resolution"], resolution);
+        }
     }
 
     /// Exercise the branch lifecycle across transport EOF and a fresh app.

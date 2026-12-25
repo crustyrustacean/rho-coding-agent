@@ -58,6 +58,9 @@ use std::collections::HashMap;
 use thiserror::Error;
 use tracing::{debug, error, info, warn};
 
+/// Session message kind for engine-generated empty-response recovery instructions.
+pub const RECOVERY_MESSAGE_KIND: &str = "rho.recovery.v1";
+
 // ── AgentError ────────────────────────────────────────────────────────────────
 
 /// Errors that can occur during agent loop operations.
@@ -1136,9 +1139,15 @@ impl LoopContext<'_> {
                 count = self.consecutive_empty_count,
                 "model produced empty response, injecting nudge and retrying"
             );
-            self.session.append_user_message(
-                "Your previous response was empty. Please provide a \
-                 tool call or text response and try again.",
+            // Keep the model-facing user role without replacing the operator's
+            // task when compaction extracts the most recent user request.
+            self.session.append_custom_message(
+                RECOVERY_MESSAGE_KIND.into(),
+                vec![crate::message::ContentBlock::Text {
+                    text: "Your previous response was empty. Please provide a \
+                           tool call or text response and try again."
+                        .into(),
+                }],
             );
             return Ok(State::Thinking);
         }

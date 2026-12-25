@@ -1532,6 +1532,82 @@ async fn length_truncated_empty_everything_shows_no_output() {
     );
 }
 
+/// Recovery text deliberately reused as operator input in the attribution test.
+const RECOVERY_TEXT: &str =
+    "Your previous response was empty. Please provide a tool call or text response and try again.";
+
+/// Force one empty response and reopen the resulting disposable session.
+async fn reopened_after_empty_response(prompt: &str) -> (tempfile::TempDir, Session) {
+    let (dir, _) = rho_test_helpers::tempdir_with_sandbox();
+    let path = dir.path().join("recovery.jsonl");
+    let header = serde_json::json!({
+        "type": "Header", "version": rho_core::session::persist::SESSION_FORMAT_VERSION,
+        "id": "recovery", "cwd": ".", "created_at_secs": 1, "parent_session": null
+    });
+    std::fs::write(&path, format!("{header}\n")).unwrap();
+    let mut session = Session::open(&path).unwrap();
+    session.set_model("mock");
+    let client = MockChatClient::new(vec![
+        length_truncated_events("", ""),
+        text_events("recovered"),
+    ]);
+    let params = LoopParams {
+        client: &client,
+        registry: &ToolRegistry::new(),
+        config: &AgentConfig::default(),
+        cancel: CancellationToken::new(),
+        gate: &AutoApproveGate,
+        observer: &NopObserver,
+        compaction_client: None,
+        steering: None,
+    };
+    let result = run_loop(&mut session, prompt, &params).await.unwrap();
+    assert_eq!(result.reply, "recovered");
+    let requests = client.requests();
+    assert_eq!(requests.len(), 2);
+    assert!(
+        matches!(requests[1].messages.last(), Some(rho_ai::LlmMessage::User(text)) if text == RECOVERY_TEXT)
+    );
+    session.flush().unwrap();
+    drop(session);
+    (dir, Session::open(&path).unwrap())
+}
+
+/// Identical words must not imply identical authorship, even after reopening.
+#[tokio::test]
+async fn recovery_origin_survives_reopen_with_identical_operator_text() {
+    use rho_core::EntryPayload;
+
+    let (_dir, session) = reopened_after_empty_response(RECOVERY_TEXT).await;
+    let entries = session.path_entries();
+    assert!(
+        matches!(&entries[0].entry.payload, EntryPayload::Message(msg) if msg == &ChatMessage::user_text(RECOVERY_TEXT))
+    );
+    let recovery = &entries[1].entry.payload;
+    assert!(
+        matches!(recovery, EntryPayload::CustomMessage { kind, content }
+        if kind == "rho.recovery.v1" && matches!(content.as_slice(), [ContentBlock::Text { text }] if text == RECOVERY_TEXT)),
+        "expected an identified recovery message, got {recovery:?}"
+    );
+}
+
+/// A recovery instruction is not a new task for the compaction summary.
+#[tokio::test]
+async fn recovery_preserves_operator_task_during_mechanical_compaction() {
+    use rho_core::{CompactionStrategy, MechanicalCompactionStrategy};
+
+    let prompt = "Review the session ledger";
+    let (_dir, session) = reopened_after_empty_response(prompt).await;
+    let path = session.path_entries();
+    let entries: Vec<_> = path.iter().map(|item| &item.entry).collect();
+    let summary = MechanicalCompactionStrategy::new()
+        .compact(&entries)
+        .await
+        .unwrap();
+    assert_eq!(summary.original_request.as_deref(), Some(prompt));
+    assert_eq!(summary.current_request.as_deref(), Some(prompt));
+}
+
 /// The truncated assistant message is persisted in the session so the
 /// conversation history stays valid.
 #[tokio::test]

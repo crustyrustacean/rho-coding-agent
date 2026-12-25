@@ -30,6 +30,7 @@ const DISPATCHED_METHODS: &[&str] = &[
     "newSession",
     "getState",
     "getMessages",
+    "getHistory",
     "setModel",
     "listModels",
     "listProviders",

@@ -559,7 +559,7 @@
       }
     },
     {
-      "description": "Return all conversation messages on the active session path.",
+      "description": "Return active messages fitted to the model context budget.",
       "name": "getMessages",
       "params": [],
       "result": {
@@ -577,6 +577,35 @@
             "messages"
           ],
           "title": "GetMessagesResult",
+          "type": "object"
+        }
+      }
+    },
+    {
+      "description": "Return the active branch's original conversation in order, excluding system prompts and bookkeeping.",
+      "name": "getHistory",
+      "params": [],
+      "result": {
+        "description": "Original conversation messages on the active branch, oldest first.",
+        "name": "result",
+        "schema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "properties": {
+            "cursorId": {
+              "description": "Cursor whose path and resolutions were read.",
+              "type": "string"
+            },
+            "entries": {
+              "description": "Each message has entryId, resolution, role and content, plus toolCalls\nfor assistant messages or toolCallId for tool results.\nEngine recovery instructions have role \"user\" and origin \"agentRecovery\".\nOrdinary and legacy messages omit origin.",
+              "items": true,
+              "type": "array"
+            }
+          },
+          "required": [
+            "cursorId",
+            "entries"
+          ],
+          "title": "GetHistoryResult",
           "type": "object"
         }
       }

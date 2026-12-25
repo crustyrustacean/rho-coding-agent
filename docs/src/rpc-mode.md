@@ -33,7 +33,8 @@ echo '{"jsonrpc":"2.0","method":"prompt","params":{"message":"explain this funct
 | `abort` | — | Cancel the current operation |
 | `clear` | — | Clear conversation history |
 | `getState` | — | Return model, provider, and cwd |
-| `getMessages` | — | Return all messages on active path |
+| `getMessages` | — | Return fitted model context, including the system prompt |
+| `getHistory` | — | Return original conversation messages on the active branch |
 | `setModel` | `{model: string}` | Switch model (`id` or `provider:id`) |
 | `listModels` | — | List available models from providers |
 | `listProviders` | — | List configured providers with reachability |
@@ -48,6 +49,28 @@ echo '{"jsonrpc":"2.0","method":"prompt","params":{"message":"explain this funct
 | `switchBranch` | `{cursorId: string}` | For file-backed sessions, save the selection before reporting success — subsequent `prompt`s run on it |
 | `nameBranch` | `{cursorId: string, name: string}` | Label a branch; empty/whitespace `name` clears the label |
 | `approvalResponse` | `{approved: boolean, message?: string}` | Respond to an `approval/request`; when `approved` is false and `message` is set, the agent treats it as a redirect |
+
+### Restoring a transcript
+
+Use `getHistory` after a successful resume or branch switch. The result contains
+`cursorId` and `entries` in chronological order from the root through that cursor's
+current position. A system-only session returns an empty array. System prompts,
+bookkeeping, and synthetic summaries are not conversation entries.
+
+Each entry has `entryId`, `role` (`user`, `assistant`, or `tool`), `content` and
+`resolution` (`full`, `pinned`, `compacted`, `attached`, `outlined`, or `summarized`).
+Resolution describes this branch's view; it does not replace the stored text.
+Assistant entries include `toolCalls` with `id`, `name` and JSON-encoded `arguments`.
+Match tool results by `toolCallId`; a result does not establish execution status.
+Tool output retains any redaction or truncation applied when recorded.
+
+Engine recovery instructions retain `role: "user"` (their model-facing role)
+with `origin: "agentRecovery"`. Display them as agent recovery events, not
+operator instructions. Only `rho.recovery.v1` custom messages are included.
+Ordinary messages and older records omit `origin`; do not infer it from text.
+
+Use `getMessages` instead to inspect model context. It applies resolutions and the
+context budget, so it can omit or shorten messages present in `getHistory`.
 
 ### Notifications (rho → stdout, no `id`)
 

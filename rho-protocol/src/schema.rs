@@ -232,9 +232,15 @@ pub fn methods() -> Vec<Value> {
         },
         MethodSpec {
             name: "getMessages",
-            description: "Return all conversation messages on the active session path.",
+            description: "Return active messages fitted to the model context budget.",
             params: None,
             result: result_spec::<GetMessagesResult>,
+        },
+        MethodSpec {
+            name: "getHistory",
+            description: "Return the active branch's original conversation in order, excluding system prompts and bookkeeping.",
+            params: None,
+            result: result_spec::<GetHistoryResult>,
         },
         MethodSpec {
             name: "setModel",
@@ -438,6 +444,7 @@ pub fn method_names() -> Vec<&'static str> {
         "compact",
         "getState",
         "getMessages",
+        "getHistory",
         "setModel",
         "listModels",
         "listProviders",

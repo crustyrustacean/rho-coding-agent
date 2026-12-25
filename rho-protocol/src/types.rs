@@ -310,6 +310,20 @@ pub struct GetMessagesResult {
     pub messages: Vec<serde_json::Value>,
 }
 
+/// Original conversation messages on the active branch, oldest first.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct GetHistoryResult {
+    /// Cursor whose path and resolutions were read.
+    pub cursor_id: String,
+    /// Each message has entryId, resolution, role and content, plus toolCalls
+    /// for assistant messages or toolCallId for tool results.
+    /// Engine recovery instructions have role "user" and origin "agentRecovery".
+    /// Ordinary and legacy messages omit origin.
+    pub entries: Vec<serde_json::Value>,
+}
+
 /// Empty result for methods that return no data (`abort`, `clear`, `compact`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -573,4 +587,21 @@ pub fn notification<P: Serialize>(method: &str, params: &P) -> serde_json::Value
         "method": method,
         "params": params,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::GetHistoryResult;
+
+    #[test]
+    fn history_result_round_trips_pinned_message() {
+        let fixture = serde_json::json!({
+            "cursorId": "branch-b",
+            "entries": [{"entryId": "entry-1", "resolution": "pinned",
+                "role": "user", "content": "requirements"}]
+        });
+        let history: GetHistoryResult = serde_json::from_value(fixture.clone()).unwrap();
+        assert_eq!(history.cursor_id, "branch-b");
+        assert_eq!(serde_json::to_value(history).unwrap(), fixture);
+    }
 }
