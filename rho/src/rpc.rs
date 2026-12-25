@@ -3024,6 +3024,105 @@ mod tests {
         assert_eq!(active[0]["cursorId"].as_str(), Some(fork_id.as_str()));
     }
 
+    /// A failed selection write must not switch the running agent either.
+    #[tokio::test]
+    async fn switch_branch_reports_write_failure_and_keeps_original() {
+        let (dir, _) = rho_test_helpers::tempdir_with_sandbox();
+        let path = dir.path().join("blocked.jsonl");
+        let header = json!({
+            "type": "Header", "version": rho_core::session::persist::SESSION_FORMAT_VERSION,
+            "id": "branch02", "cwd": ".", "created_at_secs": 1, "parent_session": null
+        });
+        std::fs::write(
+            &path,
+            format!(
+                "{header}
+"
+            ),
+        )
+        .unwrap();
+        let mut app = test_app(MockChatClient::new(vec![]), echo_registry());
+        let session = app.agent.session_mut();
+        *session = Session::open(&path).unwrap();
+        session.append_user_message("root");
+        let original = session.cursor_id();
+        let target = session.fork().cursor_id().to_string();
+        session.flush().unwrap();
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+
+        let recorder = Arc::new(RecordingTransport::default());
+        dispatch_request(
+            &mut app,
+            "switchBranch",
+            json!({"cursorId":target}),
+            &json!(1),
+            recorder.clone(),
+        )
+        .await;
+        assert_eq!(recorder.take_response()["error"]["code"], INTERNAL_ERROR);
+        assert_eq!(app.agent.session().cursor_id(), original);
+    }
+
+    /// M02: EOF immediately after a switch must preserve the active branch.
+    #[tokio::test]
+    async fn resume_restores_last_branch_without_another_prompt() {
+        let (dir, _) = rho_test_helpers::tempdir_with_sandbox();
+        let path = dir.path().join("branches.jsonl");
+        let header = json!({
+            "type": "Header", "version": rho_core::session::persist::SESSION_FORMAT_VERSION,
+            "id": "branch01", "cwd": ".", "created_at_secs": 1, "parent_session": null
+        });
+        std::fs::write(&path, format!("{header}\n")).unwrap();
+        let mut session = Session::open(&path).unwrap();
+        session.append_user_message("shared root");
+        let a = session.cursor_id().to_string();
+        let b = session.fork().cursor_id().to_string();
+        session.flush().unwrap();
+        drop(session);
+
+        let resume =
+            json!({"jsonrpc":"2.0","method":"resumeSession","params":{"path":path},"id":1})
+                .to_string();
+        let list = r#"{"jsonrpc":"2.0","method":"listBranches","id":2}"#;
+        for target in [&b, &a] {
+            let switch = json!({
+                "jsonrpc":"2.0", "method":"switchBranch", "params":{"cursorId":target}, "id":2
+            })
+            .to_string();
+            let events = rpc_run(
+                MockChatClient::new(vec![]),
+                echo_registry(),
+                &[&resume, &switch],
+            )
+            .await;
+            let replies = responses(&events);
+            assert!(replies[0].get("error").is_none(), "{replies:?}");
+            assert_eq!(replies[1]["result"]["cursorId"], target.as_str());
+
+            let events = rpc_run(
+                MockChatClient::new(vec![]),
+                echo_registry(),
+                &[&resume, list],
+            )
+            .await;
+            let replies = responses(&events);
+            assert!(replies[0].get("error").is_none(), "{replies:?}");
+            let branches = replies[1]["result"]["branches"].as_array().unwrap();
+            assert_eq!(branches.len(), 2);
+            let active: Vec<_> = branches
+                .iter()
+                .filter(|branch| branch["active"] == true)
+                .map(|branch| branch["cursorId"].as_str().unwrap())
+                .collect();
+            assert_eq!(
+                active,
+                [target.as_str()],
+                "wrong branch after EOF and resume"
+            );
+        }
+    }
+
     /// An unknown cursor id is a JSON-RPC error, not a silent no-op.
     #[tokio::test]
     async fn switch_branch_unknown_id_returns_error() {

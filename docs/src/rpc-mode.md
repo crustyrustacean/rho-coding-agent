@@ -45,7 +45,7 @@ echo '{"jsonrpc":"2.0","method":"prompt","params":{"message":"explain this funct
 | `listTools` | — | List registered tools with schemas and risk levels |
 | `fork` | — | Fork the session: create a new branch cursor (the previously active cursor stays active) |
 | `listBranches` | — | List every cursor in the session, flagging the active one (reads the durable roster) |
-| `switchBranch` | `{cursorId: string}` | Make the given cursor active — subsequent `prompt`s run on it |
+| `switchBranch` | `{cursorId: string}` | For file-backed sessions, save the selection before reporting success — subsequent `prompt`s run on it |
 | `nameBranch` | `{cursorId: string, name: string}` | Label a branch; empty/whitespace `name` clears the label |
 | `approvalResponse` | `{approved: boolean, message?: string}` | Respond to an `approval/request`; when `approved` is false and `message` is set, the agent treats it as a redirect |
 

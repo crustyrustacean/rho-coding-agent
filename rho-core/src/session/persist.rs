@@ -1,7 +1,7 @@
 //! JSONL persistence for session trees.
 //!
 //! Sessions persist to append-only JSONL files. The first line is a `Header`;
-//! subsequent records are `Entry`, `Cursor`, `Resolution`, or `Usage`.
+//! subsequent records are `Entry`, `Cursor`, `ActiveCursor`, `Resolution`, or `Usage`.
 //! Only entries become conversation nodes. Example (abbreviated):
 //!
 //! ```text
@@ -80,6 +80,11 @@ pub enum JsonlLine {
     },
     /// One completed inference, independent of the conversation tree.
     Usage(super::log::UsageRecord),
+    /// Explicit branch selection, independent of cursor position updates.
+    ActiveCursor {
+        /// Selected cursor in the shared roster.
+        id: String,
+    },
     /// A session tree entry.
     Entry(Entry),
     /// A resolution change applied to an existing entry, by one cursor.
@@ -581,13 +586,6 @@ pub fn open_session(path: &Path) -> Result<Cursor> {
                 ))
             })?;
 
-    // Reopening continues the *same* cursor, so it adopts the id found in the
-    // file rather than minting a fresh one. Lines stamped with a different
-    // cursor belong to a sibling and are skipped; lines with `cursor: null`
-    // (written before cursors existed) belong to us and are adopted under a
-    // fresh id, which is stable for the rest of this session's life.
-    let persisted_cursor = first_cursor_id_in(&raw_lines);
-
     let ParsedBody {
         entries,
         append_order,
@@ -596,24 +594,17 @@ pub fn open_session(path: &Path) -> Result<Cursor> {
         resolution_changes,
         legacy_resolutions,
         cursor_states,
+        active_cursor,
         usage,
         torn_tail,
     } = parse_body_lines(path, &raw_lines)?;
     let ledger = super::log::UsageLedger::replay(usage, version < 3 || torn_tail)?;
 
-    // Fold the `Cursor` lines into a roster, last line per cursor id winning.
-    let mut roster: Vec<CursorState> = Vec::new();
-    for state in cursor_states {
-        if let Some(slot) = roster.iter_mut().find(|c| c.id == state.id) {
-            *slot = state;
-        } else {
-            roster.push(state);
-        }
-    }
+    let roster = cursor_roster(cursor_states);
 
-    // Reopening continues a specific cursor. Prefer one the file actually
-    // recorded; fall back to the primary for a pre-cursor file.
-    let self_cursor = persisted_cursor
+    // Without an explicit switch, preserve the legacy resolution/roster fallback.
+    let self_cursor = active_cursor
+        .or_else(|| resolution_changes.iter().find_map(|(id, _, _)| id.clone()))
         .or_else(|| roster.first().map(|c| c.id.clone().into()))
         .unwrap_or_default();
 
@@ -672,6 +663,19 @@ pub fn open_session(path: &Path) -> Result<Cursor> {
     Ok(session)
 }
 
+/// Keep the last position and label per cursor in first-seen order.
+fn cursor_roster(cursor_states: Vec<CursorState>) -> Vec<CursorState> {
+    let mut roster: Vec<CursorState> = Vec::new();
+    for state in cursor_states {
+        if let Some(slot) = roster.iter_mut().find(|c| c.id == state.id) {
+            *slot = state;
+        } else {
+            roster.push(state);
+        }
+    }
+    roster
+}
+
 /// Flush unwritten entries to the JSONL file.
 ///
 /// Appends all entries that haven't been written yet. Creates the file and
@@ -688,6 +692,21 @@ pub fn open_session(path: &Path) -> Result<Cursor> {
 /// - The file cannot be opened for appending.
 /// - A write fails.
 pub fn flush_session(session: &mut Cursor) -> Result<()> {
+    flush_with_selection(session, None)
+}
+
+/// Persist a branch switch only when replacing a cursor on the same log.
+/// Ordinary flushes by sibling cursors must never change the selection.
+pub(crate) fn persist_switch(current: &Cursor, target: &mut Cursor) -> Result<()> {
+    if std::sync::Arc::ptr_eq(&current.log, &target.log) && current.cursor_id != target.cursor_id {
+        let id = target.cursor_id.to_string();
+        flush_with_selection(target, Some(id))?;
+    }
+    Ok(())
+}
+
+/// Write the roster before the selection, including a just-created fork.
+fn flush_with_selection(session: &mut Cursor, selection: Option<String>) -> Result<()> {
     let persist = session.persist_state();
     let save_path = match &persist.save_path {
         Some(p) => p.clone(),
@@ -699,7 +718,8 @@ pub fn flush_session(session: &mut Cursor) -> Result<()> {
     let pending_cursors = session.persist_state().pending_cursors.clone();
 
     let (usage_count, pending_usage) = session.with_log(|log| log.usage.pending());
-    if pending_usage.is_empty()
+    if selection.is_none()
+        && pending_usage.is_empty()
         && persist.flushed_count >= total_entries
         && pending_resolution.is_empty()
         && pending_cursors.is_empty()
@@ -774,6 +794,18 @@ pub fn flush_session(session: &mut Cursor) -> Result<()> {
     write_resolution_lines(&mut writer, &pending_resolution, &save_path)?;
     write_cursor_lines(&mut writer, &pending_cursors, &save_path)?;
 
+    if let Some(id) = selection {
+        let json = serde_json::to_string(&JsonlLine::ActiveCursor { id }).map_err(|e| {
+            SessionError::Persistence(format!("failed to serialize selection: {e}"))
+        })?;
+        writeln!(writer, "{json}").map_err(|e| {
+            SessionError::Persistence(format!(
+                "failed to write active cursor to {}: {e}",
+                save_path.display()
+            ))
+        })?;
+    }
+
     writer.flush().map_err(|e| {
         SessionError::Persistence(format!(
             "failed to flush session file {}: {e}",
@@ -829,7 +861,8 @@ fn parse_header_line(
             PathBuf::from(cwd),
             parent_session,
         )),
-        JsonlLine::Usage(_)
+        JsonlLine::ActiveCursor { .. }
+        | JsonlLine::Usage(_)
         | JsonlLine::Entry(_)
         | JsonlLine::Resolution { .. }
         | JsonlLine::Cursor { .. } => Err(SessionError::Persistence(format!(
@@ -942,6 +975,8 @@ fn write_cursor_lines<W: Write>(
 
 /// Accumulated state from parsing a session file's body lines.
 struct ParsedBody {
+    /// Last explicit selection, if any.
+    active_cursor: Option<crate::newtypes::CursorId>,
     /// All branches contribute to one ledger.
     usage: Vec<super::log::UsageRecord>,
     /// A partial final line may hide a usage record.
@@ -990,6 +1025,7 @@ struct ParsedBody {
 /// deserialized.
 fn parse_body_lines(path: &Path, raw_lines: &[String]) -> Result<ParsedBody> {
     let mut body = ParsedBody {
+        active_cursor: None,
         usage: Vec::new(),
         torn_tail: false,
         entries: HashMap::new(),
@@ -1008,6 +1044,7 @@ fn parse_body_lines(path: &Path, raw_lines: &[String]) -> Result<ParsedBody> {
         resolution_changes,
         legacy_resolutions,
         cursor_states,
+        active_cursor,
         usage,
         torn_tail,
     } = &mut body;
@@ -1045,6 +1082,7 @@ fn parse_body_lines(path: &Path, raw_lines: &[String]) -> Result<ParsedBody> {
         };
 
         match jsonl_line {
+            JsonlLine::ActiveCursor { id } => *active_cursor = Some(id.into()),
             JsonlLine::Usage(row) => usage.push(row),
             JsonlLine::Header { .. } => {
                 warn!("duplicate header line in session file, ignoring");
@@ -1147,30 +1185,6 @@ fn build_resolution_overlay(
     overlay
 }
 
-/// Recover the cursor id a session file was last written by.
-///
-/// Reopening *continues* the cursor that wrote the file, so it adopts this id
-/// rather than minting a fresh one. Without this, a session's own stamped
-/// `Resolution` lines would no longer match on reload and its overrides would
-/// be silently dropped.
-///
-/// Returns `None` for a file with no stamped lines (v1, or a v2 file whose only
-/// changes predate cursors), in which case the caller mints a fresh id and
-/// adopts the `cursor: null` lines under it.
-fn first_cursor_id_in(raw_lines: &[String]) -> Option<crate::newtypes::CursorId> {
-    raw_lines
-        .iter()
-        .filter_map(|line| serde_json::from_str::<JsonlLine>(line).ok())
-        .find_map(|line| match line {
-            JsonlLine::Resolution { cursor, .. } => cursor,
-            JsonlLine::Usage(_)
-            | JsonlLine::Header { .. }
-            | JsonlLine::Entry(_)
-            | JsonlLine::Cursor { .. } => None,
-        })
-        .map(Into::into)
-}
-
 /// Compute the default save path for a new session.
 pub fn compute_save_path(header: &SessionHeader) -> PathBuf {
     let created_at_secs = header
@@ -1191,6 +1205,25 @@ mod tests {
     use std::io::Write;
 
     // ── Cursor roster persistence (#65 step 5) ─────────────────────────
+
+    /// A switch is visible without closing or appending another message.
+    #[test]
+    fn active_cursor_is_persisted_immediately() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("selection.jsonl");
+        let mut a = file_backed_session(path.clone());
+        a.append_user_message("root");
+        let mut b = a.fork();
+        persist_switch(&a, &mut b).unwrap();
+        assert_eq!(Cursor::open(&path).unwrap().cursor_id(), b.cursor_id());
+        let fixture = format!(r#"{{"type":"ActiveCursor","id":"{}"}}"#, b.cursor_id());
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap().lines().last(),
+            Some(fixture.as_str())
+        );
+        persist_switch(&b, &mut a).unwrap();
+        assert_eq!(Cursor::open(&path).unwrap().cursor_id(), a.cursor_id());
+    }
 
     /// A `Cursor` line round-trips its id and leaf.
     #[test]

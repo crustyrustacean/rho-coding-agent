@@ -379,10 +379,10 @@ impl Agent {
     /// # Errors
     ///
     /// Returns an error if `session` has no leaf, which would leave the agent
-    /// unable to build a path for the next turn.
+    /// unable to build a path for the next turn, or if saving a branch switch fails.
     pub fn set_session(
         &mut self,
-        session: Session,
+        mut session: Session,
     ) -> std::result::Result<(), crate::error::RhoError> {
         if session.leaf().is_none() {
             return Err(crate::error::RhoError::Session(
@@ -391,6 +391,7 @@ impl Agent {
                 ),
             ));
         }
+        crate::session::persist::persist_switch(&self.session, &mut session)?;
         self.session = session;
         Ok(())
     }
