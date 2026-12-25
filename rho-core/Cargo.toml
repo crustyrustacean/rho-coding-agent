@@ -20,7 +20,6 @@ tempfile = "3"
 
 [dependencies]
 async-trait.workspace = true
-bytes = "1"
 serde.workspace = true
 futures.workspace = true
 serde_json.workspace = true

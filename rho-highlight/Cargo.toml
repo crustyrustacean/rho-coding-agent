@@ -35,7 +35,6 @@ rust = ["dep:tree-sitter-rust"]
 # markdown  = ["dep:tree-sitter-md"]
 
 [dependencies]
-rho-core = { path = "../rho-core" }
 thiserror.workspace = true
 tree-sitter.workspace = true
 tree-sitter-rust = { version = "0.24", optional = true }

@@ -1675,7 +1675,6 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
- "thiserror",
  "tokio",
  "tracing",
 ]
@@ -1685,7 +1684,6 @@ name = "rho-core"
 version = "0.94.0"
 dependencies = [
  "async-trait",
- "bytes",
  "futures",
  "regex",
  "reqwest",
@@ -1709,7 +1707,6 @@ dependencies = [
 name = "rho-highlight"
 version = "0.94.0"
 dependencies = [
- "rho-core",
  "rho-test-helpers",
  "thiserror",
  "tree-sitter",
@@ -1728,7 +1725,6 @@ dependencies = [
  "tempfile",
  "thiserror",
  "tokio",
- "tracing",
  "uuid",
 ]
 
@@ -1763,7 +1759,6 @@ dependencies = [
  "rho-core",
  "serde_json",
  "tempfile",
- "tokio",
  "which",
 ]
 
@@ -3242,7 +3237,6 @@ dependencies = [
  "clap",
  "reqwest",
  "semver",
- "serde",
  "serde_json",
  "which",
 ]

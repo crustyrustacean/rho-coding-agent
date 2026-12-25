@@ -21,7 +21,6 @@ sha2.workspace = true
 sqlx = { version = "0.9", features = ["runtime-tokio", "sqlite"] }
 thiserror.workspace = true
 tokio.workspace = true
-tracing.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]

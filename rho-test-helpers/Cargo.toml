@@ -20,5 +20,4 @@ rho-core = { path = "../rho-core" }
 rho-ai = { path = "../rho-ai" }
 serde_json.workspace = true
 tempfile = "3"
-tokio.workspace = true
 which = "8.0.4"
