@@ -183,9 +183,12 @@ impl Cursor {
         let mut restored = self.clone();
         restored.cursor_id = id.into();
         restored.leaf = Some(state.leaf.clone());
-        // The overlay is per-cursor; start empty and let the persisted
-        // `Resolution` lines for this cursor be re-applied on the next flush.
-        restored.resolution.clear();
+        restored.resolution = self.with_log(|log| {
+            log.overlays
+                .get(&restored.cursor_id)
+                .cloned()
+                .unwrap_or_default()
+        });
         Ok(restored)
     }
 
@@ -206,6 +209,11 @@ impl Cursor {
         let mut forked = self.clone();
         let new_id = CursorId::new();
         forked.cursor_id = new_id.clone();
+        // A fork inherits this view, not future edits to the parent. Stamp
+        // inherited overrides with the new id for replay after a restart.
+        for (entry, resolution) in &self.resolution {
+            forked.queue_resolution(entry.clone(), resolution.clone());
+        }
 
         // Register the new cursor in the shared roster and queue its
         // position, so a fork that never appends is still recoverable from

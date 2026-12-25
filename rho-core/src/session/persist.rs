@@ -608,7 +608,7 @@ pub fn open_session(path: &Path) -> Result<Cursor> {
         .or_else(|| roster.first().map(|c| c.id.clone().into()))
         .unwrap_or_default();
 
-    let resolution_overlay = build_resolution_overlay(
+    let overlays = build_resolution_overlays(
         &entries,
         &resolution_changes,
         &legacy_resolutions,
@@ -646,7 +646,7 @@ pub fn open_session(path: &Path) -> Result<Cursor> {
         append_order,
         leaf,
         PersistState::with_path(path.to_path_buf(), entry_count),
-        resolution_overlay,
+        overlays,
         crate::session::builder::CursorRoster {
             self_id: self_cursor,
             states: roster,
@@ -1123,7 +1123,7 @@ fn parse_body_lines(path: &Path, raw_lines: &[String]) -> Result<ParsedBody> {
     Ok(body)
 }
 
-/// Build the sparse resolution overlay for a session being opened.
+/// Build sparse overlays for every branch in a single replay pass.
 ///
 /// Two sources feed the overlay:
 ///
@@ -1138,7 +1138,7 @@ fn parse_body_lines(path: &Path, raw_lines: &[String]) -> Result<ParsedBody> {
 ///
 /// Entries whose effective resolution equals their payload default are left
 /// out of the map, which is what keeps the overlay sparse.
-fn build_resolution_overlay(
+fn build_resolution_overlays(
     entries: &HashMap<crate::newtypes::EntryId, Entry>,
     resolution_changes: &[(
         Option<crate::newtypes::CursorId>,
@@ -1148,10 +1148,11 @@ fn build_resolution_overlay(
     legacy_resolutions: &[(crate::newtypes::EntryId, EntryResolution)],
     path: &Path,
     self_cursor: &crate::newtypes::CursorId,
-) -> HashMap<crate::newtypes::EntryId, EntryResolution> {
-    let mut overlay: HashMap<crate::newtypes::EntryId, EntryResolution> = HashMap::new();
-
-    let mut apply = |entry_id: &crate::newtypes::EntryId, resolution: &EntryResolution| {
+) -> super::log::ResolutionOverlays {
+    let mut overlays = super::log::ResolutionOverlays::new();
+    let mut apply = |cursor: &crate::newtypes::CursorId,
+                     entry_id: &crate::newtypes::EntryId,
+                     resolution: &EntryResolution| {
         let Some(entry) = entries.get(entry_id) else {
             warn!(
                 entry = %entry_id,
@@ -1160,6 +1161,7 @@ fn build_resolution_overlay(
             );
             return;
         };
+        let overlay = overlays.entry(cursor.clone()).or_default();
         if *resolution == EntryResolution::default_for(&entry.payload) {
             // Back to the payload default — drop any earlier override.
             overlay.remove(entry_id);
@@ -1171,18 +1173,14 @@ fn build_resolution_overlay(
     // `Resolution` lines win over an inline v1 value: they are the newer format
     // and a file may legitimately carry both.
     for (entry_id, resolution) in legacy_resolutions {
-        apply(entry_id, resolution);
+        apply(self_cursor, entry_id, resolution);
     }
     for (cursor, entry_id, resolution) in resolution_changes {
-        // A line stamped with a sibling cursor's id must not leak into this
-        // cursor's overlay. `None` (pre-cursor v2 files) belongs to us.
-        if cursor.as_ref().is_some_and(|c| c != self_cursor) {
-            continue;
-        }
-        apply(entry_id, resolution);
+        // Pre-cursor records still belong to the cursor opening the file.
+        apply(cursor.as_ref().unwrap_or(self_cursor), entry_id, resolution);
     }
 
-    overlay
+    overlays
 }
 
 /// Compute the default save path for a new session.
@@ -1397,8 +1395,110 @@ mod tests {
         assert!(reopened.restore_cursor("does-not-exist").is_err());
     }
 
-    /// A restored cursor's resolution overlay is independent — a pin made on
-    /// one cursor does not leak into a restored sibling.
+    /// Switching rebuilds the target before saving the selection, as in RPC.
+    fn switch_to(current: &Cursor, id: &str) -> Cursor {
+        let mut target = current.restore_cursor(id).unwrap();
+        persist_switch(current, &mut target).unwrap();
+        target
+    }
+
+    /// A fork inherits the parent's view, not subsequent changes in either direction.
+    #[test]
+    fn branch_resolution_inherits_then_diverges() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut a = file_backed_session(dir.path().join("inherit.jsonl"));
+        let (first, second) = seed_two_entries(&mut a);
+        a.pin_entry(&first).unwrap();
+        a.outline_entry(&second).unwrap();
+        let outline = a.resolution_of(&second);
+        let mut b = a.fork();
+        assert_eq!(b.resolution_of(&first), EntryResolution::Pinned);
+        assert_eq!(b.resolution_of(&second), outline);
+
+        b.unpin_entry(&first).unwrap();
+        a.summarize_entry(&second).unwrap();
+        assert_eq!(a.resolution_of(&first), EntryResolution::Pinned);
+        assert_eq!(b.resolution_of(&first), EntryResolution::Full);
+        assert_eq!(b.resolution_of(&second), outline);
+    }
+
+    /// A round trip must recover A's pin without importing B's outline.
+    #[test]
+    fn branch_resolution_survives_switch_round_trip() {
+        let dir = tempfile::tempdir().unwrap();
+        // Load A into the roster before testing live switches, independently of naming.
+        let path = dir.path().join("switch.jsonl");
+        let mut seed = file_backed_session(path.clone());
+        let entry = seed.append_user_message("root");
+        seed.flush().unwrap();
+        let mut a = Cursor::open(&path).unwrap();
+        let a_id = a.cursor_id().to_string();
+        let b_id = a.fork().cursor_id().to_string();
+        a.pin_entry(&entry).unwrap();
+        let mut b = switch_to(&a, &b_id);
+        assert_eq!(b.resolution_of(&entry), EntryResolution::Full);
+        b.outline_entry(&entry).unwrap();
+        let outline = b.resolution_of(&entry);
+        let a = switch_to(&b, &a_id);
+        assert_eq!(a.resolution_of(&entry), EntryResolution::Pinned);
+        assert_eq!(switch_to(&a, &b_id).resolution_of(&entry), outline);
+    }
+
+    /// An inherited pin and a branch-specific outline survive even when B is inactive.
+    #[test]
+    fn branch_resolution_survives_reopen_and_switch() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("reopen.jsonl");
+        let mut a = file_backed_session(path.clone());
+        let (first, second) = seed_two_entries(&mut a);
+        a.pin_entry(&first).unwrap();
+        let mut b = a.fork();
+        let b_id = b.cursor_id().to_string();
+        let a_id = a.cursor_id().to_string();
+        persist_switch(&a, &mut b).unwrap();
+        b.outline_entry(&second).unwrap();
+        let outline = b.resolution_of(&second);
+        persist_switch(&b, &mut a).unwrap();
+        a.unpin_entry(&first).unwrap();
+        a.pin_entry(&second).unwrap();
+        a.close("user quit");
+
+        let reopened = Cursor::open(&path).unwrap();
+        assert_eq!(reopened.cursor_id().to_string(), a_id);
+        assert_eq!(reopened.resolution_of(&first), EntryResolution::Full);
+        assert_eq!(reopened.resolution_of(&second), EntryResolution::Pinned);
+        let restored = switch_to(&reopened, &b_id);
+        assert_eq!(restored.resolution_of(&first), EntryResolution::Pinned);
+        assert_eq!(restored.resolution_of(&second), outline);
+    }
+
+    /// Only the compacted branch should refer to its summary after replay.
+    #[tokio::test]
+    async fn branch_resolution_keeps_compaction_local_after_reopen() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("compacted-branch.jsonl");
+        let mut a = file_backed_session(path.clone());
+        let (_, entry) = seed_two_entries(&mut a);
+        a.append_user_message("keep this leaf");
+        let mut b = a.fork();
+        let summary = b
+            .compact_older_than(1, &MechanicalCompactionStrategy::new())
+            .await
+            .unwrap();
+        persist_switch(&b, &mut a).unwrap();
+        a.close("user quit");
+
+        let reopened = Cursor::open(&path).unwrap();
+        assert_eq!(reopened.resolution_of(&entry), EntryResolution::Full);
+        let restored = switch_to(&reopened, &b.cursor_id().to_string());
+        assert_eq!(restored.leaf(), Some(summary.clone()));
+        assert_eq!(
+            restored.resolution_of(&entry),
+            EntryResolution::Compacted { into: summary }
+        );
+    }
+
+    /// B's own pin must survive restoration without leaking into A.
     #[test]
     fn restore_cursor_has_independent_overlay() {
         let dir = tempfile::tempdir().unwrap();
@@ -1410,11 +1510,13 @@ mod tests {
         let mut forked = primary.fork();
         forked.pin_entry(&entry).unwrap();
         let forked_id = forked.cursor_id().to_string();
-        forked.flush().unwrap();
+        persist_switch(&forked, &mut primary).unwrap();
 
         let reopened = Cursor::open(&path).unwrap();
+        assert_eq!(reopened.cursor_id(), primary.cursor_id());
+        assert_eq!(reopened.resolution_of(&entry), EntryResolution::Full);
         let restored = reopened.restore_cursor(&forked_id).unwrap();
-        assert_eq!(restored.resolution_of(&entry), EntryResolution::Full);
+        assert_eq!(restored.resolution_of(&entry), EntryResolution::Pinned);
     }
 
     /// Build a file-backed [`Session`] rooted at `path`, using the internal

@@ -295,6 +295,13 @@ impl Cursor {
     ) {
         let cursor = self.cursor_id.clone();
         self.with_log_mut(|log| {
+            // Keep the latest view even after a successful flush drains the queue.
+            let overlay = log.overlays.entry(cursor.clone()).or_default();
+            if resolution == crate::session::entry::EntryResolution::Full {
+                overlay.remove(&id);
+            } else {
+                overlay.insert(id.clone(), resolution.clone());
+            }
             log.persist
                 .pending_resolution
                 .push(Some(cursor), id, resolution);

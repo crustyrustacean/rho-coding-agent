@@ -17,7 +17,7 @@ impl Cursor {
     /// Transition an entry to a new [`EntryResolution`].
     ///
     /// This is the single validated write path for resolution changes. The
-    /// change is mirrored into the entry and queued for persistence, then
+    /// change is mirrored into the branch snapshot and queued for persistence, then
     /// flushed immediately so a crash cannot lose it — a resolution change
     /// to an already-flushed entry is otherwise invisible to
     /// [`flush`](Cursor::flush), which only writes new entries.
@@ -168,7 +168,12 @@ impl Cursor {
 
         // The overlay is the single source of truth for an entry's resolution;
         // the entry itself carries none.
-        self.resolution.insert(id.clone(), resolution.clone());
+        // Returning from Pinned to Full removes the override.
+        if resolution == EntryResolution::Full {
+            self.resolution.remove(id);
+        } else {
+            self.resolution.insert(id.clone(), resolution.clone());
+        }
         self.queue_resolution(id.clone(), resolution);
 
         if flush {

@@ -1015,7 +1015,7 @@ async fn handle_name_branch(
 
 /// Make `cursorId` the active cursor. Subsequent prompts run on it.
 ///
-/// The target is rebuilt from the roster at its persisted leaf, with a fresh
+/// The target is rebuilt from the roster at its persisted leaf, with its own
 /// resolution overlay so pins made on another branch do not leak across.
 ///
 /// A turn already in flight continues against the *previous* cursor — switching

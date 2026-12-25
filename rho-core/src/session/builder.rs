@@ -10,7 +10,7 @@ use crate::message::ChatMessage;
 use crate::newtypes::{EntryId, SessionId};
 use crate::redact::Redactor;
 
-use super::entry::{Entry, EntryPayload, EntryResolution};
+use super::entry::{Entry, EntryPayload};
 use super::estimator::{HeuristicEstimator, TokenEstimator};
 use super::header::SessionHeader;
 use super::persist;
@@ -196,7 +196,7 @@ impl Cursor {
         append_order: Vec<EntryId>,
         leaf: Option<EntryId>,
         persist_state: PersistState,
-        resolution: HashMap<EntryId, EntryResolution>,
+        overlays: super::log::ResolutionOverlays,
         cursors: CursorRoster,
     ) -> Self {
         debug_assert_eq!(
@@ -215,6 +215,12 @@ impl Cursor {
             }
         }
         log.cursors = cursors.states;
+        log.overlays = overlays;
+        let resolution = log
+            .overlays
+            .get(&cursors.self_id)
+            .cloned()
+            .unwrap_or_default();
 
         Self {
             log: std::sync::Arc::new(std::sync::Mutex::new(log)),

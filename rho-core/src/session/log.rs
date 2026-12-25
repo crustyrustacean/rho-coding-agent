@@ -16,7 +16,7 @@
 //! [`SessionLog`] is `pub` so embedders can inspect or build one directly, but
 //! it is constructed through [`Session`](super::Session)'s API.
 
-use crate::newtypes::EntryId;
+use crate::newtypes::{CursorId, EntryId};
 use crate::session::entry::Entry;
 use crate::session::header::SessionHeader;
 use crate::session::persist::PersistState;
@@ -131,6 +131,9 @@ impl UsageLedger {
     }
 }
 
+/// Latest overrides by branch, including branches without a live cursor.
+pub(super) type ResolutionOverlays = HashMap<CursorId, HashMap<EntryId, super::EntryResolution>>;
+
 /// The append-only, branch-shared portion of a session.
 ///
 /// See the [module documentation](self) for the invariants and rationale.
@@ -163,6 +166,8 @@ pub struct SessionLog {
     /// full (redacted) content is stored here so it can be retrieved later via
     /// `Cursor::get_full_result`.
     pub(crate) details: HashMap<EntryId, ToolResultDetails>,
+    /// Branch snapshots used when restoring a cursor.
+    pub(super) overlays: ResolutionOverlays,
     /// Shared expenditure is independent of the active branch.
     pub(super) usage: UsageLedger,
     /// Persistence state (save path, flushed count, pending resolution queue).
@@ -179,6 +184,7 @@ impl SessionLog {
             cursors: Vec::new(),
             children: HashMap::new(),
             details: HashMap::new(),
+            overlays: HashMap::new(),
             usage: UsageLedger::default(),
             persist: PersistState::in_memory(),
         }
