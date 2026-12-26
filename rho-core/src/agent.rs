@@ -494,6 +494,8 @@ pub struct AgentConfig {
     /// Maximum *loop iterations* before stopping (prevents runaway tool-call
     /// chains). The initial LLM call counts as iteration 1.
     pub max_iterations: u32,
+    /// Policy for the last allowed inference in a turn.
+    pub iteration_policy: crate::config::IterationPolicy,
     /// Maximum *retry attempts* on transient errors before giving up. This is
     /// the number of retries, not the total number of attempts (initial + retries
     /// = 1 + `retry_budget`).
@@ -535,6 +537,7 @@ impl std::fmt::Debug for AgentConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("AgentConfig")
             .field("max_iterations", &self.max_iterations)
+            .field("iteration_policy", &self.iteration_policy)
             .field("retry_budget", &self.retry_budget)
             .field("initial_backoff_ms", &self.initial_backoff_ms)
             .field("approval_policy", &"<dyn ApprovalPolicy>")
@@ -553,6 +556,7 @@ impl Default for AgentConfig {
     fn default() -> Self {
         Self {
             max_iterations: 32,
+            iteration_policy: crate::config::IterationPolicy::default(),
             retry_budget: 4,
             initial_backoff_ms: 500,
             approval_policy: Box::new(DefaultApprovalPolicy),
@@ -576,6 +580,7 @@ impl AgentConfig {
         use crate::approval::ConfigApprovalPolicy;
         Self {
             max_iterations: config.agent.max_iterations,
+            iteration_policy: config.agent.iteration_policy,
             retry_budget: config.agent.retry_budget,
             initial_backoff_ms: config.agent.initial_backoff_ms,
             approval_policy: Box::new(ConfigApprovalPolicy::new(config)),
@@ -1471,7 +1476,22 @@ impl LoopContext<'_> {
     /// [`AssistantResponse`].
     async fn send_streaming(&mut self) -> Result<AssistantResponse> {
         self.session.prepare_context();
-        let llm_request = build_llm_request(self.session);
+        let mut llm_request = build_llm_request(self.session);
+        let config = self.params.config;
+        let handover = config.iteration_policy == crate::config::IterationPolicy::Handover
+            && config.max_iterations > 1
+            && self.iterations == config.max_iterations - 1;
+        if handover {
+            // This instruction belongs to the request, never the operator transcript.
+            llm_request.tools.clear();
+            llm_request.messages.push(rho_ai::LlmMessage::User(
+                "Final inference for this turn. No tools are available. If the task is complete, \
+                 answer normally. Otherwise give a concise handover: objective, completed work, \
+                 checks actually run and their results, outstanding work, known changes and the \
+                 recommended next action. Distinguish facts from assumptions."
+                    .into(),
+            ));
+        }
 
         info!(
             "creating streaming request: model={}, messages={}, tools={}",
@@ -1503,7 +1523,12 @@ impl LoopContext<'_> {
         debug!("Stream ended with {} events", events.len());
 
         let acc = rho_ai::StreamEvent::accumulate(&events);
-        route_response_from(&acc, self.session, self.provider)
+        route_response_from(
+            &acc,
+            self.session,
+            self.provider,
+            handover.then_some(config.max_iterations),
+        )
     }
 }
 
@@ -1936,7 +1961,7 @@ pub(crate) fn route_response(
     acc: &rho_ai::AccumulatedResponse,
     session: &mut Cursor,
 ) -> Result<AssistantResponse> {
-    route_response_from(acc, session, None)
+    route_response_from(acc, session, None, None)
 }
 
 /// Attribute usage before routing the reply, even when there is no text.
@@ -1944,6 +1969,7 @@ fn route_response_from(
     acc: &rho_ai::AccumulatedResponse,
     session: &mut Cursor,
     provider: Option<&str>,
+    handover_limit: Option<u32>,
 ) -> Result<AssistantResponse> {
     use crate::message::ContentBlock;
     use crate::session::log::CostSource;
@@ -1972,6 +1998,14 @@ fn route_response_from(
         CostSource::Unknown
     };
     session.record_usage(&usage, provider, source);
+
+    // A provider may ignore the missing schemas. Never persist or dispatch an
+    // unanswered tool call, or enqueue an empty-response retry beyond the cap.
+    if let Some(limit) = handover_limit
+        && (matches!(acc.stop_reason, rho_ai::StopReason::ToolUse) || acc.text.trim().is_empty())
+    {
+        return Err(AgentError::MaxIterationsExceeded(limit).into());
+    }
 
     let finish = crate::response::FinishReason::from(acc.stop_reason.clone());
 

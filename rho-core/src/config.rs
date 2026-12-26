@@ -77,6 +77,17 @@ pub struct RhoConfig {
 
 // ── AgentLoopConfig ───────────────────────────────────────────────────────────
 
+/// Behaviour of the final permitted inference in a turn.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum IterationPolicy {
+    /// Leave all permitted inferences tool-capable.
+    #[default]
+    HardLimit,
+    /// Reserve the last inference for text when the budget is at least two.
+    Handover,
+}
+
 /// Agent loop tuning parameters.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct AgentLoopConfig {
@@ -93,6 +104,9 @@ pub struct AgentLoopConfig {
     /// Maximum model-tool-model round trips before the loop fails.
     #[serde(default = "default_max_iterations")]
     pub max_iterations: u32,
+    /// Whether to reserve the final inference for a textual conclusion.
+    #[serde(default)]
+    pub iteration_policy: IterationPolicy,
     /// Maximum *retry attempts* on transient errors before giving up. This is
     /// the number of retries, not the total number of attempts
     /// (initial + retries = 1 + `retry_budget`).
@@ -200,6 +214,7 @@ impl Default for AgentLoopConfig {
             model: None,
             provider: None,
             max_iterations: default_max_iterations(),
+            iteration_policy: IterationPolicy::default(),
             retry_budget: default_retry_budget(),
             initial_backoff_ms: default_initial_backoff_ms(),
             token_budget: default_token_budget(),
@@ -663,6 +678,8 @@ struct WireAgentLoopConfig {
     /// Max iterations before loop fails.
     #[serde(default)]
     max_iterations: Option<u32>,
+    /// Optional final-inference policy override.
+    iteration_policy: Option<IterationPolicy>,
     /// Retry budget for transient errors.
     #[serde(default)]
     retry_budget: Option<u32>,
@@ -991,6 +1008,10 @@ impl ConfigLoader {
                     .max_iterations
                     .or(user_agent.max_iterations)
                     .unwrap_or(default_max_iterations()),
+                iteration_policy: project_agent
+                    .iteration_policy
+                    .or(user_agent.iteration_policy)
+                    .unwrap_or_default(),
                 retry_budget: project_agent
                     .retry_budget
                     .or(user_agent.retry_budget)
@@ -1305,6 +1326,30 @@ extensions = ["Always use PowerShell 7."]
                 assert!(!config.redaction.enabled);
                 assert!(config.redaction.custom_patterns.is_empty());
             },
+        );
+    }
+
+    #[test]
+    fn iteration_policy_defaults_and_overrides() {
+        let parse = |policy: &str| -> WireConfig {
+            toml::from_str(&format!("[agent]\niteration_policy = \"{policy}\"")).unwrap()
+        };
+        let load = |user, project| {
+            let config = ConfigLoader::merge(user, project);
+            crate::AgentConfig::from_config(&config).iteration_policy
+        };
+        assert_eq!(load(None, None), IterationPolicy::HardLimit);
+        assert_eq!(
+            load(Some(parse("handover")), None),
+            IterationPolicy::Handover
+        );
+        assert_eq!(
+            load(None, Some(parse("handover"))),
+            IterationPolicy::Handover
+        );
+        assert_eq!(
+            load(Some(parse("handover")), Some(parse("hard_limit"))),
+            IterationPolicy::HardLimit
         );
     }
 
