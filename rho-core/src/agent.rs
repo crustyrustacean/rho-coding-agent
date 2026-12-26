@@ -787,6 +787,14 @@ impl LoopContext<'_> {
             return Err(AgentError::Cancelled.into());
         }
 
+        // Allow the last response to finish, but never start an extra iteration.
+        if self.iterations >= self.params.config.max_iterations {
+            error!(max = self.params.config.max_iterations);
+            return Err(
+                AgentError::MaxIterationsExceeded(self.params.config.max_iterations).into(),
+            );
+        }
+
         // Snapshot usage before the model call so we can emit a per-iteration
         // delta. `send_with_retry` → `route_response` accumulates into the
         // session, so the difference is this iteration's contribution
@@ -815,13 +823,6 @@ impl LoopContext<'_> {
             .observer
             .on_usage(self.iterations, &delta, &context)
             .await;
-
-        if self.iterations > self.params.config.max_iterations {
-            error!(max = self.params.config.max_iterations);
-            return Err(
-                AgentError::MaxIterationsExceeded(self.params.config.max_iterations).into(),
-            );
-        }
 
         match response {
             // ── Terminal: text reply ─────────────────────────────────────

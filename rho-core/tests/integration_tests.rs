@@ -473,6 +473,42 @@ async fn iteration_count_includes_multi_tool_call_events() {
 // ── Agent loop: max iterations ────────────────────────────────────────────────
 
 #[tokio::test]
+async fn loop_accepts_final_reply_at_max_iterations() {
+    let mut responses: Vec<_> = (0..4)
+        .map(|i| tool_call_events(format!("call_{i}"), "echo_tool", "{}"))
+        .collect();
+    responses.push(text_events("finished on five"));
+    responses.push(text_events("fresh turn"));
+    let client = MockChatClient::new(responses);
+    let registry = fixed_registry("echo_tool", "result".into(), ToolRisk::Read);
+    let config = AgentConfig {
+        max_iterations: 5,
+        stuck_loop_threshold: 0,
+        ..AgentConfig::default()
+    };
+    let mut session = Session::in_memory("mock", None, registry.tool_definitions(), "/tmp");
+    let params = LoopParams {
+        client: &client,
+        registry: &registry,
+        config: &config,
+        cancel: CancellationToken::new(),
+        gate: &AutoApproveGate,
+        observer: &NopObserver,
+        compaction_client: None,
+        steering: None,
+    };
+
+    let result = run_loop(&mut session, "finish", &params).await.unwrap();
+    assert_eq!(result.reply, "finished on five");
+    assert_eq!(result.iterations, 5);
+    assert_eq!(client.requests().len(), 5);
+
+    let next = run_loop(&mut session, "continue", &params).await.unwrap();
+    assert_eq!(next.reply, "fresh turn");
+    assert_eq!(next.iterations, 1);
+}
+
+#[tokio::test]
 async fn loop_terminates_after_max_iterations() {
     // Always return a tool call → loop never stops on its own
     let responses: Vec<_> = (0..40)
@@ -507,6 +543,11 @@ async fn loop_terminates_after_max_iterations() {
             rho_core::RhoError::Agent(rho_core::agent::AgentError::MaxIterationsExceeded(5))
         ),
         "expected MaxIterationsExceeded(5), got: {err}"
+    );
+    assert_eq!(
+        client.requests().len(),
+        5,
+        "without retries, the loop must stop before a sixth model request"
     );
 }
 
