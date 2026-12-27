@@ -920,14 +920,23 @@ pub fn preset_api_key_env(preset: &str) -> Option<&'static str> {
 /// and have project configs selectively override or add providers without
 /// losing the global configuration.
 fn merge_providers(user: &[ProviderConfig], project: &[ProviderConfig]) -> Vec<ProviderConfig> {
+    // Compare the names resolve_presets will assign, not the preset keys
+    // themselves (e.g. "zai-coding" registers as "zai").
+    fn effective_name(provider: &ProviderConfig) -> Option<&str> {
+        provider.name.as_deref().or_else(|| {
+            let preset = presets().get(provider.preset.as_deref()?)?;
+            Some(preset.name)
+        })
+    }
+
     let project_names: std::collections::HashSet<&str> =
-        project.iter().filter_map(|p| p.name.as_deref()).collect();
+        project.iter().filter_map(effective_name).collect();
 
     let mut merged = Vec::with_capacity(user.len() + project.len());
 
     // 1. User providers that are NOT overridden by a project provider.
     for p in user {
-        if !project_names.contains(p.name.as_deref().unwrap_or("")) {
+        if !effective_name(p).is_some_and(|name| project_names.contains(name)) {
             merged.push(p.clone());
         }
     }
@@ -2007,6 +2016,57 @@ api_key_env = "OPENROUTER_API_KEY"
         let p = config.provider.default_provider().unwrap();
         assert_eq!(p.name.as_deref(), Some("openrouter"));
         assert_eq!(p.api_key_env.as_deref(), Some("OPENROUTER_API_KEY"));
+    }
+
+    #[test]
+    fn providers_project_overrides_preset_name() {
+        let user: WireConfig = toml::from_str(
+            r#"
+[[providers]]
+preset = "lm-studio"
+[[providers]]
+preset = "openrouter"
+[[providers]]
+preset = "zai-coding"
+"#,
+        )
+        .unwrap();
+        let project: WireConfig = toml::from_str(
+            r#"
+[[providers]]
+name = "openrouter"
+preset = "openrouter"
+api_key_env = "MY_PROJECT_KEY"
+"#,
+        )
+        .unwrap();
+
+        let providers = ConfigLoader::merge(Some(user), Some(project))
+            .provider
+            .providers;
+        let names: Vec<_> = providers.iter().filter_map(|p| p.name.as_deref()).collect();
+        assert_eq!(names, ["lm-studio", "zai", "openrouter"]);
+        assert_eq!(providers[2].api_key_env.as_deref(), Some("MY_PROJECT_KEY"));
+    }
+
+    #[test]
+    fn providers_project_preset_preserves_distinct_user_alias() {
+        let user: WireConfig = toml::from_str(
+            r#"
+[[providers]]
+name = "zai"
+[[providers]]
+name = "work"
+preset = "zai-coding"
+"#,
+        )
+        .unwrap();
+        let project: WireConfig = toml::from_str("[[providers]]\npreset = 'zai-coding'").unwrap();
+        let config = ConfigLoader::merge(Some(user), Some(project));
+        let providers = &config.provider.providers;
+        assert_eq!(providers.len(), 2);
+        assert_eq!(providers[0].name.as_deref(), Some("work"));
+        assert_eq!(providers[1].name.as_deref(), Some("zai"));
     }
 
     #[test]
