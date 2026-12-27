@@ -236,6 +236,8 @@ rho treats model output as untrusted and applies defense-in-depth:
 
 ## Development
 
+The [research notebook](research/README.md) collects open questions and study designs about agent behaviour, memory and collaboration.
+
 ```sh
 cargo xtask ci                # Full CI pipeline (fmt → lint → audit → build → test)
 cargo xtask test              # Run all tests
