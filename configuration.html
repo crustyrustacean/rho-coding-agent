@@ -246,7 +246,7 @@ retry_budget = 4
 # Base backoff in milliseconds (default: 500)
 initial_backoff_ms = 500
 
-# Context window token budget (default: 32768)
+# Fallback context window for models not found in the catalog (default: 32768)
 token_budget = 32768
 
 # Tokens reserved for the model's completion (output). Sent as max_tokens.
@@ -398,11 +398,13 @@ api_key_env = "OPENAI_API_KEY"
 <h2 id="provider-protocols"><a class="header" href="#provider-protocols">Provider protocols</a></h2>
 <p>The OpenAI preset uses native Responses with stateless requests and <code>store: false</code>. OpenRouter, Groq, Z.ai, Ollama, LM Studio, and custom unspecified providers retain Chat Completions. Set <code>api = "responses"</code> for a custom endpoint only when it implements the Responses request and SSE formats. See <a href="./providers.html">External Providers</a> for details and limitations.</p>
 <h2 id="cli-overrides"><a class="header" href="#cli-overrides">CLI overrides</a></h2>
-<p>All config values can be overridden by CLI flags. CLI flags take highest priority:</p>
+<p>CLI flags override the corresponding configuration values where available.</p>
+<p><strong>Which context window is active?</strong> Call <code>rho_status</code> with <code>{}</code> to read the current <code>context_window</code> in tokens. The tool also reports the selected provider and model, completion reserve, prompt budget and estimated usage. Utilization is relative to the prompt budget, not the whole window. The estimate covers fitted session messages, not exact wire tokens, transient instructions or billing. Selection identifies rho's choice, not a router's upstream backend.</p>
+<p>At startup, rho uses the matched catalog model's context window first. Only when there is no match does it use <code>--token-budget</code>, then <code>agent.token_budget</code> (default 32,768). Switching to a known model uses its catalog window; switching to an unknown one keeps the previous window. Neither the configuration file nor the flag proves the live value. After a successful RPC <code>setModel</code>, check the returned <code>contextWindow</code> for rho's resolved window. This is not the remaining space or an independent measurement of the provider's limit.</p>
 <div class="table-wrapper"><table><thead><tr><th>Config field</th><th>CLI flag</th><th>Description</th></tr></thead><tbody>
 <tr><td><code>agent.model</code></td><td><code>--model</code></td><td>Model identifier</td></tr>
 <tr><td><code>agent.provider</code></td><td>—</td><td>Provider name (uses its <code>default_model</code>)</td></tr>
-<tr><td><code>agent.token_budget</code></td><td><code>--token-budget</code></td><td>Context window token budget</td></tr>
+<tr><td><code>agent.token_budget</code></td><td><code>--token-budget</code></td><td>Startup fallback when no catalog model matches</td></tr>
 <tr><td><code>agent.completion_reserve</code></td><td>--</td><td>Tokens reserved for model's completion (default: 16384)</td></tr>
 <tr><td><code>provider.endpoint</code></td><td><code>--endpoint</code></td><td>API endpoint URL (does not change <code>api</code>)</td></tr>
 <tr><td><code>provider.api</code></td><td>—</td><td>Protocol is config-only</td></tr>

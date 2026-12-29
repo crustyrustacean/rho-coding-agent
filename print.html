@@ -208,13 +208,27 @@
 </ul>
 <p>This book documents the architecture, security model, configuration, and development of rho.</p>
 <div style="break-before: page; page-break-before: always;"></div><h1 id="getting-started"><a class="header" href="#getting-started">Getting Started</a></h1>
+<h2 id="ask-rho-about-rho"><a class="header" href="#ask-rho-about-rho">Ask rho about rho</a></h2>
+<p>The <code>rho</code> executable includes this manual. In any project, ask “Which flag overrides the context window? Check the bundled manual.” The agent can call <code>rho_docs</code> with <code>{}</code> for the index or <code>{"chapter":"configuration.md"}</code> for a chapter. The lookup works offline and never reads project files. It describes the build, not your active settings. Rebuild and restart rho to pick up manual changes.</p>
 <h2 id="prerequisites"><a class="header" href="#prerequisites">Prerequisites</a></h2>
 <ul>
 <li>Rust toolchain (edition 2024)</li>
 <li><a href="https://learn.microsoft.com/en-us/powershell/scripting/install/installing-powershell">PowerShell 7+</a> (<code>pwsh</code>) — required for shell command execution</li>
-<li>A local LLM server (LM Studio, Ollama) running on <code>localhost:1234</code>, <strong>or</strong> an API key for an external provider (OpenAI, Groq, OpenRouter, DeepInfra, etc.)</li>
+<li>A local LLM server (Ollama on <code>localhost:11434</code> or LM Studio on <code>localhost:1234</code>), <strong>or</strong> an API key for an external provider (OpenAI, Groq, OpenRouter, DeepInfra, etc.)</li>
 </ul>
-<h3 id="local-model-default"><a class="header" href="#local-model-default">Local model (default)</a></h3>
+<h3 id="ollama"><a class="header" href="#ollama">Ollama</a></h3>
+<p>Start Ollama if needed (<code>ollama serve</code>) and check <code>ollama list</code>. Choose a downloaded model that supports tools. With exactly one installed model, run <code>rho --ollama</code>. Otherwise copy the name including the tag, for example <code>rho --ollama --model qwen3.6:35b-a3b</code>.</p>
+<p><code>--ollama</code> uses only the local Ollama server for inference and model discovery. It ignores configured provider lists and model defaults, requires no API key and never downloads models. Use <code>ollama pull NAME:TAG</code> to install one yourself. With an explicit name, rho skips discovery at startup.</p>
+<p>For a frontend that launches rho without flags, set the following in <code>~/.rho/config.toml</code> (merge existing sections, and remove any conflicting <code>agent.model</code>):</p>
+<pre><code class="language-toml">[agent]
+provider = "ollama"
+
+[[providers]]
+preset = "ollama"
+default_model = "qwen3.6:35b-a3b"
+</code></pre>
+<p>Ollama's actual context size depends on the server. For models outside rho's catalog, set <code>agent.token_budget</code> to match it and keep <code>agent.completion_reserve</code> below that window. RPC <code>setModel</code> accepts the advertised name or <code>ollama:qwen3.6:35b-a3b</code> to select the provider explicitly.</p>
+<h3 id="lm-studio"><a class="header" href="#lm-studio">LM Studio</a></h3>
 <p>No configuration needed — just start a local server on <code>localhost:1234</code> and run rho. Set the model explicitly with <code>--model</code>:</p>
 <pre><code class="language-sh">rho --model qwen3-8b
 </code></pre>
@@ -255,7 +269,7 @@ rho --ephemeral          # in-memory mode, no session file
 <li>Loads configuration from <code>~/.rho/config.toml</code> and <code>.rho/config.toml</code>.</li>
 <li>Scans for project context files (<code>AGENTS.md</code>, etc.) and auto-denies untrusted files in headless mode.</li>
 <li>Checks provider consent for external endpoints.</li>
-<li>Resolves the model from config (<code>agent.model</code>, <code>agent.provider</code>, or a provider's <code>default_model</code>) or CLI <code>--model</code>. Falls back to a built-in default model if none configured. No network calls at startup.</li>
+<li>Resolves the model from config (<code>agent.model</code>, <code>agent.provider</code>, or a provider's <code>default_model</code>) or CLI <code>--model</code>. Falls back to a built-in default model if none configured. Only <code>--ollama</code> without <code>--model</code> queries the local model list at startup.</li>
 <li>Creates a session (persisted to <code>~/.rho/sessions/</code> by default, or in-memory with <code>--ephemeral</code>). If previous sessions exist, a hint is printed.</li>
 <li>Enters the RPC loop and waits for commands.</li>
 </ol>
@@ -264,6 +278,7 @@ rho --ephemeral          # in-memory mode, no session file
 <div class="table-wrapper"><table><thead><tr><th>Flag</th><th>Description</th></tr></thead><tbody>
 <tr><td><code>-m, --model &lt;MODEL&gt;</code></td><td>Model identifier (uses config default if omitted)</td></tr>
 <tr><td><code>-s, --system &lt;SYSTEM&gt;</code></td><td>Override the system prompt</td></tr>
+<tr><td><code>--ollama</code></td><td>Use local Ollama only, optionally with <code>--model NAME:TAG</code></td></tr>
 <tr><td><code>--compact</code></td><td>Use a minimal system prompt for small-context models</td></tr>
 <tr><td><code>--root &lt;ROOT&gt;</code></td><td>Project root / sandbox root</td></tr>
 <tr><td><code>--token-budget &lt;N&gt;</code></td><td>Context window token budget (default: 32768)</td></tr>
@@ -935,11 +950,11 @@ pub trait ApprovalGate: Send + Sync {
 <h2 id="the-problem"><a class="header" href="#the-problem">The problem</a></h2>
 <p>Language models have finite context windows. A long coding session — especially one involving tool calls with large outputs — can easily exceed the window. When that happens, something has to give. The naive approach (drop the oldest message) silently discards the user's original request, causing the <em>amnesia bug</em> where the model forgets what it was asked to do.</p>
 <h2 id="token-budget"><a class="header" href="#token-budget">Token budget</a></h2>
-<p><code>TokenBudget</code> controls how much of the context window the agent is allowed to use for the conversation history:</p>
+<p><code>TokenBudget</code> starts with the resolved window, not necessarily the value in <code>config.toml</code>. A catalog match takes precedence over the configured fallback (see <a href="core-concepts/../configuration.html#cli-overrides">Configuration</a>). The numbers below are an example, not a live reading:</p>
 <pre><pre class="playground"><code class="language-rust"><span class="boring">#![allow(unused)]
 </span><span class="boring">fn main() {
 </span>TokenBudget {
-    context_window: 32768,      // total window size (token_budget)
+    context_window: 32768,      // example resolved window
     completion_reserve: 16384, // reserved for the model's reply
 }
 // prompt_budget() = context_window - completion_reserve = 16384
@@ -1474,7 +1489,7 @@ retry_budget = 4
 # Base backoff in milliseconds (default: 500)
 initial_backoff_ms = 500
 
-# Context window token budget (default: 32768)
+# Fallback context window for models not found in the catalog (default: 32768)
 token_budget = 32768
 
 # Tokens reserved for the model's completion (output). Sent as max_tokens.
@@ -1626,11 +1641,13 @@ api_key_env = "OPENAI_API_KEY"
 <h2 id="provider-protocols"><a class="header" href="#provider-protocols">Provider protocols</a></h2>
 <p>The OpenAI preset uses native Responses with stateless requests and <code>store: false</code>. OpenRouter, Groq, Z.ai, Ollama, LM Studio, and custom unspecified providers retain Chat Completions. Set <code>api = "responses"</code> for a custom endpoint only when it implements the Responses request and SSE formats. See <a href="./providers.html">External Providers</a> for details and limitations.</p>
 <h2 id="cli-overrides"><a class="header" href="#cli-overrides">CLI overrides</a></h2>
-<p>All config values can be overridden by CLI flags. CLI flags take highest priority:</p>
+<p>CLI flags override the corresponding configuration values where available.</p>
+<p><strong>Which context window is active?</strong> Call <code>rho_status</code> with <code>{}</code> to read the current <code>context_window</code> in tokens. The tool also reports the selected provider and model, completion reserve, prompt budget and estimated usage. Utilization is relative to the prompt budget, not the whole window. The estimate covers fitted session messages, not exact wire tokens, transient instructions or billing. Selection identifies rho's choice, not a router's upstream backend.</p>
+<p>At startup, rho uses the matched catalog model's context window first. Only when there is no match does it use <code>--token-budget</code>, then <code>agent.token_budget</code> (default 32,768). Switching to a known model uses its catalog window; switching to an unknown one keeps the previous window. Neither the configuration file nor the flag proves the live value. After a successful RPC <code>setModel</code>, check the returned <code>contextWindow</code> for rho's resolved window. This is not the remaining space or an independent measurement of the provider's limit.</p>
 <div class="table-wrapper"><table><thead><tr><th>Config field</th><th>CLI flag</th><th>Description</th></tr></thead><tbody>
 <tr><td><code>agent.model</code></td><td><code>--model</code></td><td>Model identifier</td></tr>
 <tr><td><code>agent.provider</code></td><td>—</td><td>Provider name (uses its <code>default_model</code>)</td></tr>
-<tr><td><code>agent.token_budget</code></td><td><code>--token-budget</code></td><td>Context window token budget</td></tr>
+<tr><td><code>agent.token_budget</code></td><td><code>--token-budget</code></td><td>Startup fallback when no catalog model matches</td></tr>
 <tr><td><code>agent.completion_reserve</code></td><td>--</td><td>Tokens reserved for model's completion (default: 16384)</td></tr>
 <tr><td><code>provider.endpoint</code></td><td><code>--endpoint</code></td><td>API endpoint URL (does not change <code>api</code>)</td></tr>
 <tr><td><code>provider.api</code></td><td>—</td><td>Protocol is config-only</td></tr>

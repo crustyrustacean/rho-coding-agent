@@ -184,11 +184,11 @@
 <h2 id="the-problem"><a class="header" href="#the-problem">The problem</a></h2>
 <p>Language models have finite context windows. A long coding session — especially one involving tool calls with large outputs — can easily exceed the window. When that happens, something has to give. The naive approach (drop the oldest message) silently discards the user's original request, causing the <em>amnesia bug</em> where the model forgets what it was asked to do.</p>
 <h2 id="token-budget"><a class="header" href="#token-budget">Token budget</a></h2>
-<p><code>TokenBudget</code> controls how much of the context window the agent is allowed to use for the conversation history:</p>
+<p><code>TokenBudget</code> starts with the resolved window, not necessarily the value in <code>config.toml</code>. A catalog match takes precedence over the configured fallback (see <a href="../configuration.html#cli-overrides">Configuration</a>). The numbers below are an example, not a live reading:</p>
 <pre><pre class="playground"><code class="language-rust"><span class="boring">#![allow(unused)]
 </span><span class="boring">fn main() {
 </span>TokenBudget {
-    context_window: 32768,      // total window size (token_budget)
+    context_window: 32768,      // example resolved window
     completion_reserve: 16384, // reserved for the model's reply
 }
 // prompt_budget() = context_window - completion_reserve = 16384
