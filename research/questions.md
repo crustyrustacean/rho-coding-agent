@@ -7,6 +7,11 @@
 - [ENV-01–03: Environmental awareness](rho-research.md) — Can the model distinguish what the manual says from what is true of this session? Operator trials and offline checks recorded. Does live status improve answers beyond corrected documentation alone?
 - [Pi 1.12.0 reference report](pi-research.md) — What does Pi supply at startup, and what can the model discover later? Descriptive reference, not a parity benchmark.
 
+## Model handling — proposed studies
+
+- [MH-01: Round-trip a model selection](model-handling.md) — If we switch A → B → A, do we get our original output and reasoning settings back?
+- [MH-02–04: Follow-up questions](model-handling.md#later-questions-not-part-of-mh-01) — Provider ambiguity, session continuity, failed switches and a comparison with Pi.
+
 ## Designed, not yet evaluated
 
 - [Iteration awareness](iteration-awareness.md) — Does advance notice of an inference limit improve verified completion, or encourage the agent to stop checking its work?

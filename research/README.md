@@ -10,6 +10,7 @@ The [product documentation](../docs/src/SUMMARY.md) describes implemented behavi
 
 - [Environmental awareness: the manual and the live session](rho-research.md) — what failed in the first trial, what changed and what the follow-up established.
 - [Pi 1.12.0 reference report](pi-research.md) — the comparison that motivated the work.
+- [Model handling](model-handling.md) — can an engineer try another model and return without having to reset preferences?
 - [Question index](questions.md) — proposed comparisons and parked questions, including selective history retrieval and changing tool availability.
 
 ## How to add a study
