@@ -29,7 +29,7 @@ jobs:
       # builds against the same revision of taxus that the rest of the
       # workspace pins, and so the build is cached.
       - name: Build taxus binary
-        run: git clone --depth 1 --branch trunk https://github.com/crustyrustacean/taxus.git /tmp/taxus && cargo build --release --manifest-path /tmp/taxus/Cargo.toml -p taxus
+        run: git clone --depth 1 --branch trunk https://github.com/crustyrustacean/taxus.git /tmp/taxus && cargo build --release --manifest-path /tmp/taxus/Cargo.toml -p taxus-cli
 
       - name: Build the site
         working-directory: rho-code-dev

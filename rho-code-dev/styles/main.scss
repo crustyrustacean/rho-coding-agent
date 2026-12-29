@@ -786,3 +786,72 @@ footer p + p {
 .back-nav a:hover {
   color: var(--accent);
 }
+
+/* ── Blog (Rho Engineering) ── */
+.blog-post-item {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.section-page-meta,
+.post-meta {
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+  color: var(--text-muted);
+}
+
+.blog-empty {
+  color: var(--text-muted);
+  font-style: italic;
+  padding-block: 1rem;
+  border-top: 1px solid var(--border);
+}
+
+.post-taxonomy {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  margin-block-start: 1.5rem;
+  padding-block-start: 1rem;
+  border-top: 1px solid var(--border);
+  text-align: left;
+  font-family: var(--font-mono);
+  font-size: 0.85rem;
+  color: var(--text-muted);
+}
+
+.post-taxonomy a {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.post-taxonomy a:hover {
+  color: var(--accent-hover);
+  text-decoration: underline;
+}
+
+.pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-block-start: 1.5rem;
+  padding-block-start: 1rem;
+  border-top: 1px solid var(--border);
+}
+
+.pagination a {
+  font-family: var(--font-mono);
+  font-size: 0.85rem;
+  text-decoration: none;
+  padding: 0.4em 1em;
+  border-radius: 0.375rem;
+}
+
+.pagination-status {
+  font-family: var(--font-mono);
+  font-size: 0.85rem;
+  color: var(--text-muted);
+}
+

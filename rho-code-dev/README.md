@@ -24,10 +24,28 @@ rho-code-dev/
 ## Build locally
 
 ```sh
+taxus check --links --dir rho-code-dev
 taxus build --dir rho-code-dev
 ```
 
 Output lands in `rho-code-dev/dist/` and is gitignored.
+
+## Blog ("Rho Engineering")
+
+Blog posts live under `content/blog/` using `YYYY-MM-DD-slug.md` filenames (taxus strips the date prefix from the URL, serving `/blog/<slug>/`, and uses the prefix as the default `date`). Example frontmatter:
+
+```toml
++++
+title = "Post title"
+date = 2026-12-29
+description = "One-sentence summary shown in the listing and meta tags."
+tags = ["rust", "architecture"]
+categories = ["engineering"]
+series = "Inside rho" # optional
++++
+```
+
+Taxonomy listing pages (`/tags/`, `/categories/`, `/series/`) and navigation links appear automatically once posts use them.
 
 ## Deploy
 

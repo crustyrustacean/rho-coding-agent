@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+
+{% block title %}{{ section.title }} - {{ site.name }}{% endblock %}
+{% block description %}{{ section.description }}{% endblock %}
+{% block og_title %}{{ section.title }} - {{ site.name }}{% endblock %}
+{% block og_description %}{{ section.description }}{% endblock %}
+{% block twitter_title %}{{ section.title }} - {{ site.name }}{% endblock %}
+{% block twitter_description %}{{ section.description }}{% endblock %}
+
+{% block content %}
+<article class="section-content">
+    <h1>{{ section.title }}</h1>
+
+    {% if section.description %}
+    <p class="description">{{ section.description }}</p>
+    {% endif %}
+
+    {{ section.content | safe }}
+
+    {% set has_tags = false %}
+    {% set has_categories = false %}
+    {% set has_series = false %}
+    {% if section.pages %}
+        {% for page in section.pages %}
+            {% if page.tags and page.tags | length > 0 %}{% set_global has_tags = true %}{% endif %}
+            {% if page.categories and page.categories | length > 0 %}{% set_global has_categories = true %}{% endif %}
+            {% if page.series %}{% set_global has_series = true %}{% endif %}
+        {% endfor %}
+    {% endif %}
+
+    {% if has_tags or has_categories or has_series %}
+    <nav class="sub-nav" aria-label="Rho Engineering taxonomy navigation">
+        {% if has_tags %}<a href="/tags/" class="btn-secondary">Tags</a>{% endif %}
+        {% if has_categories %}<a href="/categories/" class="btn-secondary">Categories</a>{% endif %}
+        {% if has_series %}<a href="/series/" class="btn-secondary">Series</a>{% endif %}
+    </nav>
+    {% endif %}
+
+    {% if section.pages and section.pages | length > 0 %}
+    <nav class="section-pages" aria-label="Rho Engineering posts">
+        {% for page in section.pages %}
+        <a href="{{ page.path }}" class="blog-post-item">
+            <span class="section-page-title">{{ page.title }}</span>
+            {% if page.date or page.reading_time %}
+            <span class="section-page-meta">
+                {% if page.date %}<time datetime="{{ page.date }}">{{ page.date }}</time>{% endif %}
+                {% if page.date and page.reading_time %} &middot; {% endif %}
+                {% if page.reading_time %}{{ page.reading_time }} min read{% endif %}
+            </span>
+            {% endif %}
+            {% if page.description %}
+            <span class="section-page-desc">{{ page.description }}</span>
+            {% endif %}
+        </a>
+        {% endfor %}
+    </nav>
+    {% else %}
+    <p class="blog-empty">Posts coming soon.</p>
+    {% endif %}
+
+    {% if section.pagination %}
+    <nav class="pagination" aria-label="pagination">
+        {% if section.pagination.prev %}
+        <a href="{{ section.pagination.prev }}" class="btn-secondary">&larr; Previous</a>
+        {% endif %}
+        <span class="pagination-status">Page {{ section.pagination.current }} of {{ section.pagination.total }}</span>
+        {% if section.pagination.next %}
+        <a href="{{ section.pagination.next }}" class="btn-secondary">Next &rarr;</a>
+        {% endif %}
+    </nav>
+    {% endif %}
+</article>
+{% endblock %}

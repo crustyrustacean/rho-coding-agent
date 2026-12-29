@@ -1,24 +1,28 @@
 {% extends "base.html" %}
 
-{% block title %}Tag: {{ extra.taxonomy.name }} - {{ site.name }}{% endblock %}
+{% block title %}Tag: {{ extra.taxonomy.name }} - Rho Engineering - {{ site.name }}{% endblock %}
 
 {% block content %}
-<section>
-    <h1>Tagged "{{ extra.taxonomy.name }}"</h1>
-    <p>{{ extra.taxonomy.page_count }} post(s)</p>
+<article class="section-content">
+    <h1>Tagged &ldquo;{{ extra.taxonomy.name }}&rdquo;</h1>
+    <nav class="back-nav">
+        <a href="/tags/">&larr; All Tags</a> &middot; <a href="/blog/">Rho Engineering</a>
+    </nav>
+    <p class="post-meta">{{ extra.taxonomy.page_count }} post(s)</p>
     {% if extra.taxonomy.pages %}
-    <ul class="page-list">
+    <nav class="section-pages" aria-label="tagged posts">
         {% for page in extra.taxonomy.pages %}
-        <li>
-            <a href="{{ page.path }}">
-                <h2>{{ page.title }}</h2>
-                {% if page.description %}
-                <p>{{ page.description }}</p>
-                {% endif %}
-            </a>
-        </li>
+        <a href="{{ page.path }}" class="blog-post-item">
+            <span class="section-page-title">{{ page.title }}</span>
+            {% if page.date %}
+            <span class="section-page-meta"><time datetime="{{ page.date }}">{{ page.date }}</time></span>
+            {% endif %}
+            {% if page.description %}
+            <span class="section-page-desc">{{ page.description }}</span>
+            {% endif %}
+        </a>
         {% endfor %}
-    </ul>
+    </nav>
     {% endif %}
-</section>
+</article>
 {% endblock %}
