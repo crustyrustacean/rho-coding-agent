@@ -960,7 +960,12 @@ impl LoopContext<'_> {
         let result = match self
             .params
             .registry
-            .execute_in_session(&call, self.params.cancel.clone(), self.session)
+            .execute_in_session(
+                &call,
+                self.params.cancel.clone(),
+                self.session,
+                self.provider,
+            )
             .await
         {
             Ok(r) => r,
@@ -1477,6 +1482,19 @@ impl LoopContext<'_> {
     async fn send_streaming(&mut self) -> Result<AssistantResponse> {
         self.session.prepare_context();
         let mut llm_request = build_llm_request(self.session);
+        // Request-only: a switch or resume must never replay a saved selection as current.
+        if let Some(provider) = self.provider {
+            let selection = crate::tool::selected_identity(self.session, Some(provider));
+            let label = format!("Rho selection (not upstream routing): {selection}");
+            if let Some(rho_ai::LlmMessage::System(system)) = llm_request.messages.first_mut() {
+                system.push_str("\n\n");
+                system.push_str(&label);
+            } else {
+                llm_request
+                    .messages
+                    .insert(0, rho_ai::LlmMessage::System(label));
+            }
+        }
         let config = self.params.config;
         let handover = config.iteration_policy == crate::config::IterationPolicy::Handover
             && config.max_iterations > 1

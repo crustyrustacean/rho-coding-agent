@@ -3288,6 +3288,84 @@ mod tests {
         assert_eq!(app.agent.session().cursor_id(), original);
     }
 
+    /// Selection is request-local, and status uses the same budget as setModel after resume.
+    #[tokio::test]
+    async fn rho_status_tracks_switch_and_resume() {
+        let alpha = MockChatClient::new(vec![text_events("first")]);
+        let beta = MockChatClient::new(vec![
+            text_events("second"),
+            tool_call_events("s1", "rho_status", "{}"),
+            text_events("done"),
+        ]);
+        let mut providers = ProviderRegistry::new();
+        providers.add(Box::new(TestProvider::new("alpha", alpha.clone())));
+        providers.add(Box::new(TestProvider::new("beta", beta.clone())));
+        let mut registry = ToolRegistry::new();
+        registry.register(Box::new(rho_tools::RhoStatus));
+        let mut app = test_app_with_providers(providers, registry);
+        app.agent.run("first").await.unwrap();
+        let initial = alpha.requests();
+        let rho_ai::LlmMessage::System(system) = &initial[0].messages[0] else {
+            panic!("missing system message");
+        };
+        assert!(system.contains("alpha") && system.contains("test-model"));
+        assert_eq!(
+            app.agent.session().system_prompt().unwrap(),
+            "You are a helpful assistant."
+        );
+
+        let model = "deepseek/deepseek-v4.1-flash";
+        let switched = branch_request(
+            &mut app,
+            "setModel",
+            json!({"model":format!("beta:{model}")}),
+        )
+        .await;
+        assert_eq!(switched["result"]["contextWindow"], 1_048_576, "{switched}");
+        app.agent.run("second").await.unwrap();
+        let (dir, _) = rho_test_helpers::tempdir_with_sandbox();
+        let mut saved = Session::new("previous", Some("Saved prompt."), vec![], dir.path());
+        saved.flush().unwrap();
+        let resumed = branch_request(
+            &mut app,
+            "resumeSession",
+            json!({"path":saved.save_path().unwrap()}),
+        )
+        .await;
+        assert_eq!(resumed["result"]["model"], model, "{resumed}");
+        let reserve = app.agent.session().token_budget().completion_reserve;
+        let events = rpc_run_app(
+            app,
+            &[r#"{"jsonrpc":"2.0","method":"prompt","params":{"message":"status"},"id":1}"#],
+        )
+        .await;
+        let results = events_of_type(&events, "tool/result");
+        assert_eq!(results.len(), 1, "{events:#?}");
+        let status: Value =
+            serde_json::from_str(results[0]["params"]["output"].as_str().unwrap()).unwrap();
+        assert_eq!(
+            status["selection"],
+            json!({"provider":"beta", "model":model})
+        );
+        assert_eq!(
+            status["context_window"],
+            switched["result"]["contextWindow"]
+        );
+        assert_eq!(status["completion_reserve"], reserve);
+        assert_eq!(status["prompt_budget"], 1_048_576 - reserve);
+        assert!(status["estimated_used"].as_u64().unwrap() > 0);
+        let requests = beta.requests();
+        assert_eq!(requests.len(), 3);
+        for request in requests {
+            let rho_ai::LlmMessage::System(system) = &request.messages[0] else {
+                panic!("missing system message");
+            };
+            assert!(system.contains("beta") && system.contains(model));
+            assert!(!system.contains("alpha") && !system.contains("test-model"));
+            assert_eq!(system.matches("Rho selection").count(), 1);
+        }
+    }
+
     /// Recovery must follow the active cursor even when no JSONL file exists.
     #[tokio::test]
     async fn session_summary_follows_named_in_memory_branch() {

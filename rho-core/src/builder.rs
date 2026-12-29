@@ -238,7 +238,8 @@ impl Agent {
     }
 
     /// Switch the active model at runtime, optionally targeting a provider via
-    /// `provider:model` syntax.
+    /// `provider:model` syntax. A configured provider prefix takes precedence;
+    /// otherwise an exact local model ID may contain a tag such as `qwen3:8b`.
     ///
     /// On success, updates the session's model, recomputes the token budget
     /// from the catalog, and switches the active provider. (Propagating the new
@@ -251,13 +252,16 @@ impl Agent {
     /// advertised by any provider, or [`SwitchModelError::UnknownProvider`] if
     /// the `provider:` prefix names a provider that isn't configured.
     pub async fn switch_model(&mut self, spec: &str) -> Result<(), SwitchModelError> {
-        let (explicit_provider, model_id) = spec
+        let (explicit_provider, mut model_id) = spec
             .split_once(':')
             .map_or((None, spec), |(p, m)| (Some(p), m));
 
         if let Some(provider_name) = explicit_provider {
             if let Some(index) = self.providers.index_of(provider_name) {
                 self.active_provider_index = index;
+            } else if let Some(index) = self.providers.find_local_model_index(spec).await {
+                self.active_provider_index = index;
+                model_id = spec;
             } else {
                 return Err(SwitchModelError::UnknownProvider {
                     provider: provider_name.to_owned(),

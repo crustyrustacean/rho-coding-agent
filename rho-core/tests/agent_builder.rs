@@ -8,6 +8,35 @@ use rho_core::config::RhoConfig;
 use rho_core::{Agent, NopObserver};
 use rho_test_helpers::{AutoApproveGate, MockChatClient, tempdir_with_sandbox};
 
+/// A colon in a local tag is part of the request model, not a provider prefix.
+#[tokio::test]
+async fn ollama_switch_keeps_tag_in_inference() {
+    let (_dir, sandbox) = tempdir_with_sandbox();
+    let client = MockChatClient::new(vec![rho_test_helpers::text_events("local")]);
+    let mut providers = rho_core::ProviderRegistry::new();
+    providers.add(Box::new(rho_test_helpers::TestProvider::new(
+        "other",
+        MockChatClient::new(vec![]),
+    )));
+    providers.add(Box::new(
+        rho_test_helpers::TestProvider::new("ollama", client.clone())
+            .with_models(["qwen3.6:35b-a3b"]),
+    ));
+    let mut agent = Agent::builder()
+        .sandbox(sandbox)
+        .ephemeral()
+        .model("mock-model")
+        .providers(providers)
+        .build()
+        .unwrap();
+    agent.switch_model("qwen3.6:35b-a3b").await.unwrap();
+    assert_eq!(agent.active_provider().name(), "ollama");
+    agent.run("hello").await.unwrap();
+    assert_eq!(client.requests()[0].model, "qwen3.6:35b-a3b");
+    agent.switch_model("ollama:foo:latest").await.unwrap();
+    assert_eq!(agent.session().model(), "foo:latest");
+}
+
 /// A freshly built ephemeral agent carries the configured model, holds no
 /// persisted session, and registers no tools unless told to.
 #[tokio::test]

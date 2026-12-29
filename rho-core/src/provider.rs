@@ -408,8 +408,19 @@ impl ProviderRegistry {
         None
     }
 
-    /// Find which provider has a given model ID, returning its index.
-    ///
+    /// Resolve tagged local IDs without probing unrelated hosted providers.
+    pub(crate) async fn find_local_model_index(&self, id: &str) -> Option<usize> {
+        for (index, provider) in self.providers.iter().enumerate() {
+            if !provider.is_external()
+                && let Ok(models) = provider.list_models().await
+                && models.data().iter().any(|model| model.id() == id)
+            {
+                return Some(index);
+            }
+        }
+        None
+    }
+
     /// Searches providers in order. Returns the index of the first
     /// provider whose `list_models()` includes a model matching `model_id`,
     /// or `None` if no provider has it.

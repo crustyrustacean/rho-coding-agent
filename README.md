@@ -23,23 +23,27 @@ A local coding agent written in Rust. `rho` runs as a headless process communica
 
 - Rust toolchain (edition 2024)
 - [PowerShell 7+](https://learn.microsoft.com/en-us/powershell/scripting/install/installing-powershell) (`pwsh`) — required for shell command execution
-- A local model server (e.g. [LM Studio](https://lmstudio.ai/) or [Ollama](https://ollama.com/)) on `localhost:1234`, **or** an API key for an external provider
+- A local model server ([Ollama](https://ollama.com/) on `localhost:11434` or [LM Studio](https://lmstudio.ai/) on `localhost:1234`), **or** an API key for an external provider
 
-### Using a local model
+### Using Ollama
+
+With Ollama running and one tool-capable model installed, use `rho --ollama`. For multiple models, copy a name from `ollama list` and run `rho --ollama --model qwen3.6:35b-a3b` (or `cargo run -p rho -- --ollama --model qwen3.6:35b-a3b`). See [Ollama setup](docs/src/getting-started.md#ollama) for persistent configuration.
+
+### Using LM Studio
 
 1. **Start a local model server** on `localhost:1234`.
 
 2. **Build and run:**
 
    ```sh
-   cargo run --package rho --model <model-id>
+   cargo run --package rho -- --model <model-id>
    ```
 
    Or send prompts via JSON-RPC:
 
    ```sh
    echo '{"jsonrpc":"2.0","method":"prompt","params":{"message":"list the source files"},"id":1}' | \
-     cargo run --package rho --model <model-id>
+     cargo run --package rho -- --model <model-id>
    ```
 
    rho will use its tools to read your project, emit streaming events as notifications, and return a response via JSON-RPC.

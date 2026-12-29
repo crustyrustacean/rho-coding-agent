@@ -80,7 +80,18 @@ impl App {
             .sandbox(sandbox)
             .system_prompt(system_prompt)
             .tools(tool_registry);
-        if let Some(model) = cli.model.as_deref() {
+        if cli.ollama {
+            // Isolate this launch from configured providers, keys and hosted defaults.
+            let provider = rho_core::OpenAiCompatibleProvider::new(
+                "ollama",
+                rho_core::config::preset_endpoint("ollama").context("missing Ollama preset")?,
+                None,
+            );
+            let model = ollama_model(&provider, cli.model.as_deref()).await?;
+            let mut providers = rho_core::ProviderRegistry::new();
+            providers.add(Box::new(provider));
+            builder = builder.providers(providers).model(model);
+        } else if let Some(model) = cli.model.as_deref() {
             builder = builder.model(model);
         }
         if let Some(endpoint) = cli.endpoint.as_deref() {
@@ -271,6 +282,25 @@ fn scan_context_files(sandbox: &SandboxRoot) -> Vec<ContextFile> {
     scanner.run(&mut trust_store, &mut empty, &mut null)
 }
 
+/// Avoid guessing which local model to load or starting inference during discovery.
+async fn ollama_model(provider: &dyn Provider, explicit: Option<&str>) -> Result<String> {
+    if let Some(id) = explicit {
+        anyhow::ensure!(!id.trim().is_empty(), "Expected --model NAME:TAG");
+        return Ok(id.to_owned());
+    }
+    let models = provider.list_models().await.context(
+        "Cannot list local Ollama models. Start Ollama (`ollama serve`) and check `ollama list`.",
+    )?;
+    match models.data() {
+        [] => anyhow::bail!("No Ollama models installed. Run `ollama pull NAME:TAG` first."),
+        [model] => Ok(model.id().to_owned()),
+        many => anyhow::bail!(
+            "Choose a model from `ollama list`, e.g. `rho --ollama --model {}`",
+            many[0].id()
+        ),
+    }
+}
+
 /// Log token budget diagnostics at startup.
 fn log_budget_diagnostics(session: &Session) {
     let budget = session.token_budget();
@@ -294,5 +324,35 @@ fn log_budget_diagnostics(session: &Session) {
         #[allow(clippy::cast_possible_truncation)]
         let pct = (100_usize.saturating_mul(total_overhead) / prompt.max(1)) as u32;
         P::budget_overhead_warning(pct);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ollama_model;
+    use rho_test_helpers::{MockChatClient, TestProvider};
+
+    #[tokio::test]
+    async fn ollama_only_auto_selects_a_single_model() {
+        let provider = TestProvider::new("ollama", MockChatClient::new(vec![]));
+        let empty = provider.with_models(Vec::<String>::new());
+        assert!(
+            ollama_model(&empty, None)
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("ollama pull")
+        );
+        let one = empty.with_models(["qwen3.6:35b-a3b"]);
+        assert_eq!(ollama_model(&one, None).await.unwrap(), "qwen3.6:35b-a3b");
+        let many = one.with_models(["a:latest", "b:7b"]);
+        assert!(
+            ollama_model(&many, None)
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("--model")
+        );
+        assert_eq!(ollama_model(&many, Some("b:7b")).await.unwrap(), "b:7b");
     }
 }

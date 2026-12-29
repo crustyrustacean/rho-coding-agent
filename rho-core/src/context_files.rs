@@ -302,7 +302,7 @@ pub fn compose_system_prompt(base: &str, context_files: &[ContextFile]) -> Strin
 ///
 /// 1. System override **or** (base prompt + context files)
 /// 2. `# Environment` block (working directory, fresh process note)
-/// 3. `# Rust Tooling` block (`cargo_check`, `cargo_clippy`, etc.)
+/// 3. Rho documentation guidance and `# Rust Tooling` block (`cargo_check`, `cargo_clippy`, etc.)
 /// 4. Config-based system prompt extension fragments
 pub fn compose_full_system_prompt(
     sandbox: &SandboxRoot,
@@ -340,6 +340,16 @@ pub fn compose_full_system_prompt(
            For file tools, use paths relative to the project root
            (e.g. `read_file(\"subdirectory/Cargo.toml\")`)."
     ));
+
+    prompt.push_str(
+        "\n\n# Rho documentation\n\n\
+         For questions or changes about rho itself, consult `rho_docs` before advising or editing. \
+         Use `{}` for the bundled manual index, or supply `chapter` (e.g. `configuration.md` or \
+         `core-concepts/sessions.md`). Follow relevant links. The manual describes this build, \
+         not live settings. Skip it for unrelated project work.\n\
+         Use `rho_status` with `{}` for the current model, provider, resolved context window and \
+         estimated usage. Do not infer live values from configuration, defaults or past tool results.",
+    );
 
     // Append Rust tooling guidance when Rust tools are available.
     prompt.push_str(

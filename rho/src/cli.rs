@@ -15,6 +15,11 @@ pub struct Cli {
     #[arg(short, long)]
     pub model: Option<String>,
 
+    /// Use only local Ollama on localhost:11434. With one installed model,
+    /// select it automatically; otherwise pass --model NAME:TAG.
+    #[arg(long, conflicts_with_all = ["endpoint", "api_key_env"])]
+    pub ollama: bool,
+
     /// System prompt (overrides the bundled base prompt and context files).
     #[arg(short, long)]
     pub system: Option<String>,
@@ -121,6 +126,15 @@ mod tests {
     fn ephemeral_flag() {
         let cli = parse(&["--ephemeral"]).expect("--ephemeral");
         assert!(cli.ephemeral);
+    }
+
+    #[test]
+    fn ollama_flag() {
+        assert!(parse(&["--ollama"]).unwrap().ollama);
+        let cli = parse(&["--ollama", "--model", "qwen3.6:35b-a3b"]).unwrap();
+        assert_eq!(cli.model.as_deref(), Some("qwen3.6:35b-a3b"));
+        assert!(parse(&["--ollama", "--endpoint", "http://example.org"]).is_err());
+        assert!(parse(&["--ollama", "--api-key-env", "TOKEN"]).is_err());
     }
 
     #[test]

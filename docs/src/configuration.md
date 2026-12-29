@@ -80,7 +80,7 @@ retry_budget = 4
 # Base backoff in milliseconds (default: 500)
 initial_backoff_ms = 500
 
-# Context window token budget (default: 32768)
+# Fallback context window for models not found in the catalog (default: 32768)
 token_budget = 32768
 
 # Tokens reserved for the model's completion (output). Sent as max_tokens.
@@ -237,13 +237,17 @@ The OpenAI preset uses native Responses with stateless requests and `store: fals
 
 ## CLI overrides
 
-All config values can be overridden by CLI flags. CLI flags take highest priority:
+CLI flags override the corresponding configuration values where available.
+
+**Which context window is active?** Call `rho_status` with `{}` to read the current `context_window` in tokens. The tool also reports the selected provider and model, completion reserve, prompt budget and estimated usage. Utilization is relative to the prompt budget, not the whole window. The estimate covers fitted session messages, not exact wire tokens, transient instructions or billing. Selection identifies rho's choice, not a router's upstream backend.
+
+At startup, rho uses the matched catalog model's context window first. Only when there is no match does it use `--token-budget`, then `agent.token_budget` (default 32,768). Switching to a known model uses its catalog window; switching to an unknown one keeps the previous window. Neither the configuration file nor the flag proves the live value. After a successful RPC `setModel`, check the returned `contextWindow` for rho's resolved window. This is not the remaining space or an independent measurement of the provider's limit.
 
 | Config field | CLI flag | Description |
 |---|---|---|
 | `agent.model` | `--model` | Model identifier |
 | `agent.provider` | — | Provider name (uses its `default_model`) |
-| `agent.token_budget` | `--token-budget` | Context window token budget |
+| `agent.token_budget` | `--token-budget` | Startup fallback when no catalog model matches |
 | `agent.completion_reserve` | -- | Tokens reserved for model's completion (default: 16384) |
 | `provider.endpoint` | `--endpoint` | API endpoint URL (does not change `api`) |
 | `provider.api` | — | Protocol is config-only |

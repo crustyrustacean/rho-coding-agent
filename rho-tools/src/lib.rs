@@ -31,6 +31,8 @@ pub mod file_ops;
 pub mod files;
 pub mod hashline;
 pub mod memory;
+pub mod rho_docs;
+pub mod rho_status;
 pub mod rust;
 pub mod search;
 pub mod session_summary;
@@ -48,6 +50,8 @@ pub use crates_io::CratesIoLookup;
 pub use file_ops::{BatchRead, ListDir, ReadFile, WriteFile};
 pub use hashline::compute_line_hash;
 pub use memory::MemoryTool;
+pub use rho_docs::RhoDocs;
+pub use rho_status::RhoStatus;
 pub use rust::{CargoCheck, CargoClippy, CargoFix, CargoTest, RustcExplain, RustdocTool};
 pub use search::{FindFiles, SearchFiles};
 pub use shell::{CommandDenylist, PowerShellExecutor, RunCommand};
@@ -110,6 +114,8 @@ pub fn register_all(
 
     // Rustdoc lookup (Phase 3.5)
     registry.register(Box::new(RustdocTool::new()));
+    registry.register(Box::new(RhoDocs));
+    registry.register(Box::new(RhoStatus));
 
     // crates.io lookup (Phase 3.6)
     registry.register(Box::new(CratesIoLookup::new()));

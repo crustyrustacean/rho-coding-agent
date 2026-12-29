@@ -8,11 +8,11 @@ Language models have finite context windows. A long coding session — especiall
 
 ## Token budget
 
-`TokenBudget` controls how much of the context window the agent is allowed to use for the conversation history:
+`TokenBudget` starts with the resolved window, not necessarily the value in `config.toml`. A catalog match takes precedence over the configured fallback (see [Configuration](../configuration.md#cli-overrides)). The numbers below are an example, not a live reading:
 
 ```rust
 TokenBudget {
-    context_window: 32768,      // total window size (token_budget)
+    context_window: 32768,      // example resolved window
     completion_reserve: 16384, // reserved for the model's reply
 }
 // prompt_budget() = context_window - completion_reserve = 16384

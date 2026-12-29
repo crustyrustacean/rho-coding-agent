@@ -129,9 +129,30 @@ pub enum ToolOutcome {
 pub struct ToolContext<'a> {
     /// Borrow only for this execution, never store the cursor in the registry.
     cursor: &'a crate::Cursor,
+    /// Provider selected for the executing turn, not an upstream router target.
+    provider: Option<&'a str>,
+}
+
+/// Only expose the two selection labels, never provider configuration or endpoints.
+pub(crate) fn selected_identity(
+    cursor: &crate::Cursor,
+    provider: Option<&str>,
+) -> serde_json::Value {
+    let redact = |name: &str| cursor.redactor().redact(name);
+    serde_json::json!({"provider": provider.map(redact), "model": redact(cursor.model())})
 }
 
 impl ToolContext<'_> {
+    /// Selected model and provider labels, with null provider for standalone loops.
+    pub fn selection(&self) -> serde_json::Value {
+        selected_identity(self.cursor, self.provider)
+    }
+
+    /// Same session snapshot used by the operator-facing RPC.
+    pub fn context_stats(&self) -> crate::ContextStats {
+        self.cursor.context_stats()
+    }
+
     /// Active branch identity and optional operator-assigned label.
     pub fn branch(&self) -> (String, Option<String>) {
         let id = self.cursor.cursor_id().to_string();
@@ -303,8 +324,9 @@ impl ToolRegistry {
         call: &ModelToolCall,
         cancel: CancellationToken,
         cursor: &crate::Cursor,
+        provider: Option<&str>,
     ) -> Result<ToolResult> {
-        self.dispatch(call, cancel, Some(ToolContext { cursor }))
+        self.dispatch(call, cancel, Some(ToolContext { cursor, provider }))
             .await
     }
 
