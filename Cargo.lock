@@ -1675,7 +1675,7 @@ dependencies = [
 
 [[package]]
 name = "rho"
-version = "0.94.0"
+version = "0.95.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1697,7 +1697,7 @@ dependencies = [
 
 [[package]]
 name = "rho-ai"
-version = "0.94.0"
+version = "0.95.0"
 dependencies = [
  "async-trait",
  "bytes",
@@ -1711,7 +1711,7 @@ dependencies = [
 
 [[package]]
 name = "rho-core"
-version = "0.94.0"
+version = "0.95.0"
 dependencies = [
  "async-trait",
  "futures",
@@ -1736,7 +1736,7 @@ dependencies = [
 
 [[package]]
 name = "rho-highlight"
-version = "0.94.0"
+version = "0.95.0"
 dependencies = [
  "rho-test-helpers",
  "thiserror",
@@ -1746,7 +1746,7 @@ dependencies = [
 
 [[package]]
 name = "rho-memory"
-version = "0.94.0"
+version = "0.95.0"
 dependencies = [
  "jiff",
  "serde",
@@ -1761,7 +1761,7 @@ dependencies = [
 
 [[package]]
 name = "rho-protocol"
-version = "0.94.0"
+version = "0.95.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1774,7 +1774,7 @@ dependencies = [
 
 [[package]]
 name = "rho-schema-gen"
-version = "0.94.0"
+version = "0.95.0"
 dependencies = [
  "rho-protocol",
  "serde_json",
@@ -1782,7 +1782,7 @@ dependencies = [
 
 [[package]]
 name = "rho-test-helpers"
-version = "0.94.0"
+version = "0.95.0"
 dependencies = [
  "async-trait",
  "futures",
@@ -1795,7 +1795,7 @@ dependencies = [
 
 [[package]]
 name = "rho-tools"
-version = "0.94.0"
+version = "0.95.0"
 dependencies = [
  "async-trait",
  "dunce",
@@ -3210,7 +3210,7 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
 name = "xtask"
-version = "0.94.0"
+version = "0.95.0"
 dependencies = [
  "anyhow",
  "clap",

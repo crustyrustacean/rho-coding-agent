@@ -1,3 +1,47 @@
+## [0.95.0] - 2026-12-29
+
+### 🚀 Features
+
+- Persist session-wide API usage across branches and restarts
+- Expose branch history and preserve agent recovery attribution
+- Reserve the final inference for an opt-in textual handover
+- Add local Ollama launch, tagged models, bundled manual and live agent status
+
+### 🐛 Bug Fixes
+
+- *(deps)* Bump rustls, webpki, ctutils, tokio for RUSTSEC advisories
+- *(catalog)* Validate and atomically regenerate model catalog
+- *(ai)* Preserve mandatory reasoning for Astra models
+- Persist active branch selection immediately on switch
+- Restore branch-specific resolutions across switches and restarts
+- Persist branch creation and naming before acknowledging success
+- Keep live branch roster synchronised with cursor positions
+- Recover session summaries from the active branch at tool execution
+- Enforce the agent iteration limit before requesting inference
+- Resolve preset names when merging provider configurations
+
+### 🚜 Refactor
+
+- *(memory)* Replace chrono with jiff
+
+### 📚 Documentation
+
+- Sync mdBook and README to the 0.93/0.94 codebase state
+- Record post-consolidation assessment from inside rho
+- Establish a public research notebook for rho
+- *(research)* Record environmental awareness trials and follow-up studies
+- *(research)* Study model selection and round-trip consistency
+
+### 🧪 Testing
+
+- Verify complete branch lifecycle across shutdown and resume
+
+### ⚙️ Miscellaneous Tasks
+
+- Deps update
+- *(deps)* Remove unused dependencies and refresh lockfile
+- Resolve Rust 1.101 clippy findings
+- *(deps)* Refresh transitive dependencies and model catalog
 ## [0.94.0] - 2026-10-10
 
 ### 🚀 Features

@@ -408,7 +408,7 @@
   "info": {
     "description": "Headless coding agent — JSON-RPC 2.0 protocol over stdin/stdout. Diagnostic output goes to stderr.",
     "title": "rho",
-    "version": "0.94.0"
+    "version": "0.95.0"
   },
   "methods": [
     {
