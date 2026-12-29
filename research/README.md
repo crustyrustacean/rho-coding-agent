@@ -6,6 +6,12 @@ How can a coding agent help an engineer understand a problem and make better dec
 
 The [product documentation](../docs/src/SUMMARY.md) describes implemented behaviour. This notebook records questions, study designs and findings. A proposed experiment is neither a feature announcement nor a release commitment.
 
+## Start here
+
+- [Environmental awareness: the manual and the live session](rho-research.md) — what failed in the first trial, what changed and what the follow-up established.
+- [Pi 1.12.0 reference report](pi-research.md) — the comparison that motivated the work.
+- [Question index](questions.md) — proposed comparisons and parked questions, including selective history retrieval and changing tool availability.
+
 ## How to add a study
 
 1. Describe an observation and what it does **not** establish. Ask a question that a comparison could answer.
