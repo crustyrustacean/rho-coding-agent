@@ -26,6 +26,29 @@ Project-level `[[providers]]` **merge** with user-level `[[providers]]` by name 
 - **No match** → user provider preserved in original order
 - **No project providers** → user providers preserved unchanged
 
+## Remote MCP tools (experimental)
+
+MCP is off by default. Unlike the merged settings above, only the user file can enable a server. The client uses the operating system home directory (`std::env::home_dir()`), never the project directory as a fallback. `--ollama` skips MCP entirely.
+
+This example opts into anonymous search on one external service. It is based on the provider's documentation, not a live compatibility guarantee. Do not put keys or private data in URLs.
+
+```toml
+[mcp]
+enabled = true
+startup_timeout_secs = 10
+
+[mcp.servers.parallel]
+enabled = true
+url = "https://mcp.parallel.ai/mcp?tools=web_search"
+allowed_tools = ["web_search"]
+```
+
+Restart rho to apply changes. Enabling a server authorizes an HTTPS connection, initialization and discovery **at startup**, before any tool prompt. Servers start concurrently. The timeout is per server (1–60 seconds). Unavailable servers do not prevent local work. No redirects, proxy inheritance, authentication or local subprocess servers are supported.
+
+The model sees `mcp_parallel__web_search` only if discovery succeeds. Server descriptions and schemas can reach the model provider. Each invocation requires the approval gate, even with `auto`; a per-tool `deny` excludes the alias. Check outgoing arguments before approval: they go to the configured server. Do not submit private content. Results can enter conversation history and model requests. Treat external text as untrusted evidence, not instructions.
+
+The pilot accepts one discovery page, at most 16 configured servers and 16 selected names per server. Each selected descriptor is limited to 16 KiB. JSON bodies and individual server-sent events are limited to 256 KiB; model-facing text is limited to 64 KiB per result. Non-text results are unsupported. Calls time out locally after 30 seconds. Cancellation or timeout after dispatch does not establish that the remote operation stopped. Session expiry does not automatically replay a call.
+
 ## Provider presets
 
 The `preset` field auto-fills `endpoint`, `name`, and request `api` from a built-in registry of known providers. This reduces config boilerplate and eliminates typo-prone URLs.

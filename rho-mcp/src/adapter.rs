@@ -103,9 +103,14 @@ impl Tool for RemoteTool {
         arguments: Value,
         cancel: CancellationToken,
     ) -> rho_core::Result<ToolOutcome> {
+        if cancel.is_cancelled() {
+            return Ok(ToolOutcome::Immediate(ToolResult::error(
+                "MCP call cancelled before dispatch",
+            )));
+        }
         let result = tokio::select! {
             biased;
-            () = cancel.cancelled() => ToolResult::error("MCP call cancelled"),
+            () = cancel.cancelled() => ToolResult::error("MCP call cancelled; remote outcome unknown"),
             response = tokio::time::timeout(Duration::from_secs(30), self.call(arguments)) =>
                 response.unwrap_or_else(|_| ToolResult::error("MCP call timed out; remote outcome unknown")),
         };

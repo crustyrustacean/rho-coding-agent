@@ -100,6 +100,9 @@ async fn exchange(
         reader.read_exact(&mut body).await.unwrap();
         let msg: Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(msg["method"], method);
+        let query = msg["params"]["arguments"]["query"]
+            .as_str()
+            .unwrap_or_default();
         let result = match method {
             "initialize" => {
                 json!({"protocolVersion":msg["params"]["protocolVersion"],"capabilities":{"tools":{}},"serverInfo":{"name":"fixture","version":"1"}})
@@ -109,7 +112,13 @@ async fn exchange(
                 seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 assert_eq!(msg["params"]["name"], "web_search");
                 assert!(msg["params"]["arguments"]["query"].is_string());
-                json!({"content":[{"type":"text","text":"https://example.invalid/citation"}]})
+                let text = match query {
+                    "stall" => std::future::pending().await,
+                    "large" => "x".repeat(65_537),
+                    "overflow" | "stream-overflow" => "x".repeat(262_145),
+                    _ => "https://example.invalid/citation".to_owned(),
+                };
+                json!({"content":[{"type":"text","text":text}],"isError":query == "error"})
             }
             _ => {
                 reader
@@ -123,11 +132,22 @@ async fn exchange(
             }
         };
         let reply = json!({"jsonrpc":"2.0","id":msg["id"],"result":result}).to_string();
+        let (mime, reply) = if query.starts_with("stream") {
+            (
+                "text/event-stream",
+                format!("event: message\ndata: {reply}\n\n"),
+            )
+        } else {
+            ("application/json", reply)
+        };
         let http = format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+            "HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
             reply.len()
         );
-        reader.get_mut().write_all(http.as_bytes()).await.unwrap();
+        let sent = reader.get_mut().write_all(http.as_bytes()).await;
+        if !query.ends_with("overflow") {
+            sent.unwrap();
+        }
     }
 }
 
@@ -147,6 +167,95 @@ async fn inspect(list: Value) -> Result<Vec<crate::Descriptor>, Error> {
         task.await.unwrap();
     }
     result
+}
+
+/// Run one exchange, synchronizing cancellation with receipt rather than a sleep.
+async fn invoke(query: &str) -> rho_core::ToolResult {
+    use rho_core::{CancellationToken, ToolOutcome};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut server = config::parse(USER).unwrap().pop().unwrap();
+    server.url = format!(
+        "http://{}/mcp?tools=web_search",
+        listener.local_addr().unwrap()
+    )
+    .parse()
+    .unwrap();
+    let seen = Arc::new(AtomicUsize::new(0));
+    let list = json!({"tools":[{"name":"web_search","inputSchema":{"type":"object"}}]});
+    let task = tokio::spawn(exchange(listener, list, 1, seen.clone()));
+    let tool = crate::adapter::prepare(&server).await.pop().unwrap();
+    let token = CancellationToken::new();
+    if query == "pre-cancel" {
+        token.cancel();
+    }
+    let call = tool.execute(json!({"query":query}), token.clone());
+    let cancel = async {
+        if query == "stall" {
+            while seen.load(Ordering::SeqCst) == 0 {
+                tokio::task::yield_now().await;
+            }
+            token.cancel();
+        }
+    };
+    let (result, ()) = tokio::time::timeout(std::time::Duration::from_secs(4), async {
+        tokio::join!(call, cancel)
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        seen.load(Ordering::SeqCst),
+        usize::from(query != "pre-cancel")
+    );
+    if matches!(query, "stall" | "pre-cancel") {
+        task.abort();
+    } else {
+        task.await.unwrap();
+    }
+    let ToolOutcome::Immediate(result) = result.unwrap() else {
+        panic!("unexpected streamed tool result")
+    };
+    result
+}
+
+#[tokio::test]
+async fn accepts_sse_text() {
+    let result = invoke("stream").await;
+    assert!(!result.is_error, "{}", result.output);
+    assert_eq!(result.output, "https://example.invalid/citation");
+}
+
+#[tokio::test]
+async fn distinguishes_transport_and_text_limits() {
+    for query in ["overflow", "stream-overflow"] {
+        let result = invoke(query).await;
+        assert!(
+            result.is_error && result.output.contains("request failed"),
+            "{query}: {}",
+            result.output
+        );
+    }
+    assert!(invoke("large").await.output.contains("64 KiB"));
+    assert!(invoke("error").await.output.contains("returned an error"));
+}
+
+#[tokio::test]
+async fn cancellation_distinguishes_unsent_from_unknown() {
+    assert!(
+        invoke("pre-cancel")
+            .await
+            .output
+            .contains("before dispatch")
+    );
+    assert!(
+        invoke("stall")
+            .await
+            .output
+            .contains("remote outcome unknown")
+    );
 }
 
 #[test]

@@ -49,10 +49,14 @@ async fn inspect(server: &Server) -> Result<(Client, Vec<Descriptor>), Error> {
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|_| Error::Discovery)?;
-    let transport = StreamableHttpClientTransport::with_client(
-        http,
-        StreamableHttpClientTransportConfig::with_uri(server.url.as_str().to_owned()),
-    );
+    // Bound individual responses before decoding. An expired session must not
+    // transparently replay an already approved (potentially billable) request.
+    let config = StreamableHttpClientTransportConfig::with_uri(server.url.as_str().to_owned())
+        .max_json_response_size(256 * 1024)
+        .max_sse_event_size(256 * 1024)
+        .max_error_response_size(4096)
+        .reinit_on_expired_session(false);
+    let transport = StreamableHttpClientTransport::with_client(http, config);
     let client = ().serve(transport).await.map_err(|_| Error::Discovery)?;
     let list = client
         .list_tools(None)
