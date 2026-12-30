@@ -64,6 +64,11 @@ impl App {
         register_all(&mut tool_registry, sandbox.clone(), &config, memory.clone())
             .context("no PowerShell found on PATH — install PowerShell 7+ (pwsh) or ensure Windows PowerShell (powershell) is available")?;
 
+        // Local-only launches must not contact configured external tool servers.
+        if !cli.ollama {
+            rho_mcp::register_configured(&mut tool_registry, &config.approval).await;
+        }
+
         // ── Host: context files (headless: auto-deny untrusted) + prompt ──
         let context_files = scan_context_files(&sandbox);
         let system_prompt = compose_full_system_prompt(

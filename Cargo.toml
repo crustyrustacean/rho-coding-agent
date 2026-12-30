@@ -5,6 +5,7 @@ members = [
     "rho-core",
     "rho-highlight",
     "rho-memory",
+    "rho-mcp",
     "rho-protocol",
     "rho-tools",
     "rho-test-helpers",
