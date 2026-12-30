@@ -1267,22 +1267,21 @@ impl LoopContext<'_> {
             return None;
         }
 
-        let risk = self
-            .params
-            .registry
-            .get_by_name(&call.function.name)
-            .map_or(ToolRisk::Destructive, Tool::risk);
+        let tool = self.params.registry.get_by_name(&call.function.name);
+        let risk = tool.map_or(ToolRisk::Destructive, Tool::risk);
+        let always_confirm = tool.is_some_and(Tool::always_confirm);
 
         self.params
             .observer
             .on_tool_call(&call.function.name, &call.function.arguments)
             .await;
 
-        if self
-            .params
-            .config
-            .approval_policy
-            .requires_approval(&call.function.name, risk)
+        if always_confirm
+            || self
+                .params
+                .config
+                .approval_policy
+                .requires_approval(&call.function.name, risk)
         {
             self.params
                 .observer

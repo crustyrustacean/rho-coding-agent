@@ -195,6 +195,11 @@ pub trait Tool: Send + Sync {
     /// Risk classification, used by the approval policy (Phase 1b).
     fn risk(&self) -> ToolRisk;
 
+    /// Require the approval gate even if ordinary risk policy permits automatic execution.
+    fn always_confirm(&self) -> bool {
+        false
+    }
+
     /// Execute the tool.
     ///
     /// Tools should check `cancel.is_cancelled()` at I/O boundaries.
