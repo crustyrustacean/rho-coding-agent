@@ -4,6 +4,8 @@
 
 ## Observations and open comparisons
 
+- [MCP-06: Live web search](mcp-search.md) — Can an approved external tool locate a paper and return a checkable citation? One live trial succeeded; full document retrieval is a separate test.
+
 - [ENV-01–03: Environmental awareness](rho-research.md) — Can the model distinguish what the manual says from what is true of this session? Operator trials and offline checks recorded. Does live status improve answers beyond corrected documentation alone?
 - [Pi 1.12.0 reference report](pi-research.md) — What does Pi supply at startup, and what can the model discover later? Descriptive reference, not a parity benchmark.
 
