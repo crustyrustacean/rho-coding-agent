@@ -304,7 +304,15 @@ Idle (done)
 <h2 id="cancellation"><a class="header" href="#cancellation">Cancellation</a></h2>
 <p>A <code>CancellationToken</code> is checked at the top of each loop iteration and between tool calls in a batch. When cancelled, the loop terminates with <code>AgentResult.finish_reason = LoopFinishReason::Cancelled</code> immediately — no pending tool execution is aborted mid-flight, but no new ones are started.</p>
 <h2 id="iteration-guard"><a class="header" href="#iteration-guard">Iteration guard</a></h2>
-<p>The loop terminates after <code>config.max_iterations</code> tool-call rounds (default: 32). This prevents infinite loops from misbehaving models. Terminates with <code>AgentResult.finish_reason = LoopFinishReason::MaxIterations</code>.</p>
+<p><code>agent.max_iterations</code> limits model inferences per turn (default: 32). A response requesting several tools counts as one inference. Set <code>iteration_policy</code> in the existing <code>[agent]</code> section of <code>config.toml</code>:</p>
+<pre><code class="language-toml">[agent]
+max_iterations = 32
+iteration_policy = "handover"
+</code></pre>
+<ul>
+<li><code>hard_limit</code> (default): tools remain available through the last inference. If another inference is needed, rho reports <code>agent loop exceeded maximum iterations</code> before making the request.</li>
+<li><code>handover</code>: with a budget of at least two, rho reserves the last inference for text only. At 32, the first 31 may request tools. On the final inference the model is asked to answer normally if finished, or summarise progress, checks, outstanding work and the recommended next action. This handoff does not add a round or automatically resume work. With a budget of one, the single inference remains tool-capable.</li>
+</ul>
 <h2 id="stuck-loop-detection"><a class="header" href="#stuck-loop-detection">Stuck-loop detection</a></h2>
 <p>If the model produces the same output <code>stuck_loop_threshold</code> times consecutively (default: 3), a nudge is injected prompting the model to try a different approach.</p>
 <h2 id="session-persistence"><a class="header" href="#session-persistence">Session persistence</a></h2>

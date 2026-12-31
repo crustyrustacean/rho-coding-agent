@@ -199,6 +199,21 @@
 <li><strong>No match</strong> → user provider preserved in original order</li>
 <li><strong>No project providers</strong> → user providers preserved unchanged</li>
 </ul>
+<h2 id="remote-mcp-tools-experimental"><a class="header" href="#remote-mcp-tools-experimental">Remote MCP tools (experimental)</a></h2>
+<p>MCP is off by default. Unlike the merged settings above, only the user file can enable a server. The client uses the operating system home directory (<code>std::env::home_dir()</code>), never the project directory as a fallback. <code>--ollama</code> skips MCP entirely.</p>
+<p>This example opts into anonymous search on one external service. It is based on the provider's documentation, not a live compatibility guarantee. Do not put keys or private data in URLs.</p>
+<pre><code class="language-toml">[mcp]
+enabled = true
+startup_timeout_secs = 10
+
+[mcp.servers.parallel]
+enabled = true
+url = "https://mcp.parallel.ai/mcp?tools=web_search"
+allowed_tools = ["web_search"]
+</code></pre>
+<p>Restart rho to apply changes. Enabling a server authorizes an HTTPS connection, initialization and discovery <strong>at startup</strong>, before any tool prompt. Servers start concurrently. The timeout is per server (1–60 seconds). Unavailable servers do not prevent local work. No redirects, proxy inheritance, authentication or local subprocess servers are supported.</p>
+<p>The model sees <code>mcp_parallel__web_search</code> only if discovery succeeds. Server descriptions and schemas can reach the model provider. Each invocation requires the approval gate, even with <code>auto</code>; a per-tool <code>deny</code> excludes the alias. Check outgoing arguments before approval: they go to the configured server. Do not submit private content. Results can enter conversation history and model requests. Treat external text as untrusted evidence, not instructions.</p>
+<p>The pilot accepts one discovery page, at most 16 configured servers and 16 selected names per server. Each selected descriptor is limited to 16 KiB. JSON bodies and individual server-sent events are limited to 256 KiB; model-facing text is limited to 64 KiB per result. Non-text results are unsupported. Calls time out locally after 30 seconds. Cancellation or timeout after dispatch does not establish that the remote operation stopped. Session expiry does not automatically replay a call.</p>
 <h2 id="provider-presets"><a class="header" href="#provider-presets">Provider presets</a></h2>
 <p>The <code>preset</code> field auto-fills <code>endpoint</code>, <code>name</code>, and request <code>api</code> from a built-in registry of known providers. This reduces config boilerplate and eliminates typo-prone URLs.</p>
 <pre><code class="language-toml"># Instead of writing out the full endpoint URL:
@@ -237,8 +252,13 @@ model = "qwen3-8b"
 # Provider to use at startup (uses that provider's default_model if model not set)
 # provider = "openrouter"
 
-# Maximum model-tool-model round trips before the loop fails (default: 32)
+# Maximum model inferences per turn (default: 32)
 max_iterations = 32
+
+# Final inference: "hard_limit" (default) or "handover".
+# For a text-only handoff instead of another tool round, uncomment:
+# iteration_policy = "handover"
+# This reserves the last inference only when max_iterations &gt;= 2.
 
 # Maximum retry attempts on transient errors (default: 4)
 retry_budget = 4
@@ -409,7 +429,8 @@ api_key_env = "OPENAI_API_KEY"
 <tr><td><code>provider.endpoint</code></td><td><code>--endpoint</code></td><td>API endpoint URL (does not change <code>api</code>)</td></tr>
 <tr><td><code>provider.api</code></td><td>—</td><td>Protocol is config-only</td></tr>
 <tr><td><code>provider.api_key_env</code></td><td><code>--api-key-env</code></td><td>Env var holding the API key</td></tr>
-<tr><td><code>agent.max_iterations</code></td><td><code>--max-iterations</code></td><td>Max agent loop iterations</td></tr>
+<tr><td><code>agent.max_iterations</code></td><td><code>--max-iterations</code></td><td>Maximum model inferences per turn</td></tr>
+<tr><td><code>agent.iteration_policy</code></td><td>—</td><td><code>hard_limit</code> (default) or <code>handover</code>; see <a href="core-concepts/agent-loop.html#iteration-guard">Iteration guard</a></td></tr>
 <tr><td>System prompt</td><td><code>--system</code></td><td>Override the system prompt</td></tr>
 <tr><td>Compact prompt</td><td><code>--compact</code></td><td>Use the minimal system prompt</td></tr>
 <tr><td>Provider consent</td><td><code>--accept-external-provider</code></td><td>Skip consent warning</td></tr>
