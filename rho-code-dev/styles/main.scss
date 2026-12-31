@@ -320,7 +320,8 @@ main {
   gap: 0.5rem;
   margin-block-start: 1rem;
   padding-block-start: 1rem;
-  border-top: 1px solid var(--border);
+  /* No border here: the single separator above the list is the section
+     h1 underline or the .sub-nav border-bottom; a top border doubled it. */
 }
 
 .section-pages a {
@@ -854,4 +855,3 @@ footer p + p {
   font-size: 0.85rem;
   color: var(--text-muted);
 }
-

@@ -1,23 +1,47 @@
 {% extends "base.html" %}
 
-{% block title %}{{ section.title }} - {{ site.name }}{% endblock %}
+{# The home section is titled after the site; everything home-specific
+   (brand title, SoftwareApplication schema, no duplicate h1) keys off that
+   comparison. Tera child templates may only contain blocks at top level,
+   so there is no shared `set` variable — the comparison is inline. #}
+
+{% block title %}{% if section.title == site.name %}rho — a coding agent you pair with{% else %}{{ section.title }} - {{ site.name }}{% endif %}{% endblock %}
 {% block description %}{{ section.description }}{% endblock %}
-{% block og_title %}{{ section.title }} - {{ site.name }}{% endblock %}
+{% block og_title %}{% if section.title == site.name %}rho — a coding agent you pair with{% else %}{{ section.title }} - {{ site.name }}{% endif %}{% endblock %}
 {% block og_description %}{{ section.description }}{% endblock %}
-{% block twitter_title %}{{ section.title }} - {{ site.name }}{% endblock %}
+{% block twitter_title %}{% if section.title == site.name %}rho — a coding agent you pair with{% else %}{{ section.title }} - {{ site.name }}{% endif %}{% endblock %}
 {% block twitter_description %}{{ section.description }}{% endblock %}
 
+{# SoftwareApplication structured data belongs to the home page only. #}
+{% block head_extra %}
+{% if section.title == site.name %}
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "rho",
+  "applicationCategory": "DeveloperApplication",
+  "operatingSystem": "Windows, macOS, Linux",
+  "url": "{{ site.base_url }}/",
+  "description": "{{ site.description | replace(from='\"', to='\\\"') }}",
+  "author": { "@type": "Person", "name": "{{ site.author }}" },
+  "codeRepository": "https://github.com/crustyrustacean/rho-coding-agent",
+  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+}
+</script>
+{% endif %}
+{% endblock %}
+
 {% block content %}
-<article class="landing-page">
-    <section class="hero-section">
-        <h1>{{ section.title }}</h1>
-        {% if section.description %}
-        <p class="hero-description">{{ section.description }}</p>
-        {% endif %}
-    </section>
-    
-    <div class="content">
-        {{ section.content | safe }}
-    </div>
+<article class="section-content">
+    {# The header already brands the home page with the site name; a second
+       <h1>rho</h1> here read as a duplicate. Other sections keep theirs. #}
+    {% if section.title != site.name %}
+    <h1>{{ section.title }}</h1>
+    {% endif %}
+    {% if section.description %}
+    <p class="description">{{ section.description }}</p>
+    {% endif %}
+    {{ section.content | safe }}
 </article>
 {% endblock %}

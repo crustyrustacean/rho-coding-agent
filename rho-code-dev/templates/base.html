@@ -21,10 +21,15 @@
   <meta property="og:image" content="{{ site.base_url }}/static/favicon.png">
   <meta property="og:site_name" content="{{ site.name }}">
 
-  <meta name="twitter:card" content="summary">
+  <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="{% block twitter_title %}{{ site.name }}{% endblock %}">
   <meta name="twitter:description" content="{% block twitter_description %}{{ site.description }}{% endblock %}">
   <meta name="twitter:image" content="{{ site.base_url }}/static/favicon.png">
+
+  {% if page?.path %}
+  <link rel="canonical" href="{{ site.base_url }}{{ page.path }}">
+  {% endif %}
+
 
   <link rel="icon" href="/static/favicon.ico" sizes="any">
   <link rel="icon" type="image/png" href="/static/favicon.png">
