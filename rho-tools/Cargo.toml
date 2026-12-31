@@ -30,6 +30,7 @@ rho-highlight = { path = "../rho-highlight" }
 rho-memory = { path = "../rho-memory" }
 serde.workspace = true
 serde_json.workspace = true
+similar = "3.2"
 tracing.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["full"] }

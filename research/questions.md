@@ -4,7 +4,7 @@
 
 ## Observations and open comparisons
 
-- [MCP-06: Live web search](mcp-search.md) — Can an approved external tool locate a paper and return a checkable citation? One live trial succeeded; full document retrieval is a separate test.
+- [MCP-06–07: Live search and targeted retrieval](mcp-search.md) — Search located a paper and a separate fetch recovered evidence beyond the abstract. Full-document retrieval remains untested.
 
 - [ENV-01–03: Environmental awareness](rho-research.md) — Can the model distinguish what the manual says from what is true of this session? Operator trials and offline checks recorded. Does live status improve answers beyond corrected documentation alone?
 - [Pi 1.12.0 reference report](pi-research.md) — What does Pi supply at startup, and what can the model discover later? Descriptive reference, not a parity benchmark.
@@ -21,7 +21,11 @@
 - [ENV-04: Resuming work](resuming-work.md) — Can the agent recover a constraint missing from a message preview without asking the engineer to repeat it?
 - [ENV-05: Capability discovery](capability-discovery.md) — Does the agent learn when tools become available, change or disappear?
 
+- [ENV-06: Explicit workspace authority](workspace-authority.md) — Can one writable project and selected read-only siblings reduce manual handovers without exposing unrelated projects?
+
 ## Parked
+
+- [RB-MCP-01: A second MCP service](brain-pilot.md) — The counts-only server passed reported offline SDK tests. Live interoperability with the unchanged rho executable and cross-machine recall remain untested.
 
 - **Tool choice.** At equal permissions, do specialised tools reduce unnecessary work compared with a smaller set of general tools? Measure verified completion and wrong-tool calls, not tool count alone.
 

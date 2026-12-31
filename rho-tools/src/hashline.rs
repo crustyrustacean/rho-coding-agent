@@ -401,143 +401,67 @@ pub fn apply_hashline_to_content(
 }
 
 pub fn format_hashline_diff(old: &str, new: &str) -> String {
-    let old_lines: Vec<&str> = old.lines().collect();
-    let new_lines: Vec<&str> = new.lines().collect();
-    let width = new_lines.len().to_string().len().max(1);
-
-    let mut changed_indices: Vec<usize> = Vec::new();
-    let max_cmp = new_lines.len().min(old_lines.len());
-    for i in 0..max_cmp {
-        if old_lines[i] != new_lines[i] {
-            changed_indices.push(i);
-        }
-    }
-    for i in old_lines.len()..new_lines.len() {
-        changed_indices.push(i);
-    }
-    if old_lines.len() > new_lines.len() && !new_lines.is_empty() {
-        let last = new_lines.len() - 1;
-        if changed_indices.last() != Some(&last) {
-            changed_indices.push(last);
-        }
-    }
-
-    if changed_indices.is_empty() {
-        return String::new();
-    }
-
-    let ctx = 3;
-    let mut regions: Vec<(usize, usize)> = Vec::new();
-    for &idx in &changed_indices {
-        let start = idx.saturating_sub(ctx);
-        let end = (idx + ctx).min(new_lines.len().saturating_sub(1));
-        if let Some(last) = regions.last_mut()
-            && start <= last.1 + 1
-        {
-            last.1 = last.1.max(end);
-        } else {
-            regions.push((start, end));
-        }
-    }
-
-    let mut diff = String::new();
-    for (ri, &(start, end)) in regions.iter().enumerate() {
-        if ri > 0 {
-            diff.push_str("  ...\n");
-        }
-        for i in start..=end {
-            if i >= new_lines.len() {
-                break;
-            }
-            let line_num = i + 1;
-            let hash = compute_line_hash(new_lines[i], line_num);
-            let line_content = new_lines[i];
-            let is_changed = changed_indices.binary_search(&i).is_ok();
-            if is_changed && i < old_lines.len() {
-                let old_content = old_lines[i];
-                let old_hash = compute_line_hash(old_content, line_num);
-                let _ = std::fmt::write(
-                    &mut diff,
-                    format_args!("- {line_num:>width$}#{old_hash}:{old_content}\n"),
-                );
-                let _ = std::fmt::write(
-                    &mut diff,
-                    format_args!("+ {line_num:>width$}#{hash}:{line_content}\n"),
-                );
-            } else if is_changed {
-                let _ = std::fmt::write(
-                    &mut diff,
-                    format_args!("+ {line_num:>width$}#{hash}:{line_content}\n"),
-                );
-            } else {
-                let _ = std::fmt::write(
-                    &mut diff,
-                    format_args!("  {line_num:>width$}#{hash}:{line_content}\n"),
-                );
-            }
-        }
-    }
-    diff
+    format_edit_feedback(old, new).0
 }
 
-/// Build a `<fresh-anchors>` block with newly-hashed lines around edit regions.
-pub fn format_fresh_anchors(old_content: &str, new_content: &str) -> Option<String> {
-    let new_lines: Vec<&str> = new_content.lines().collect();
-    let old_lines: Vec<&str> = old_content.lines().collect();
+/// Fresh anchors use the post-edit coordinates, including for shifted context.
+pub fn format_fresh_anchors(old: &str, new: &str) -> Option<String> {
+    format_edit_feedback(old, new).1
+}
 
-    if new_lines.is_empty() {
-        return None;
+/// Align the files once, then render local diff and fresh-anchor regions.
+pub(crate) fn format_edit_feedback(old: &str, new: &str) -> (String, Option<String>) {
+    use similar::{Algorithm, DiffTag, capture_diff_slices_deadline, group_diff_ops};
+    use std::fmt::Write;
+    use std::time::{Duration, Instant};
+
+    fn line(out: &mut String, marker: char, lines: &[&str], i: usize, width: usize) {
+        let number = i + 1;
+        let text = lines[i];
+        let hash = compute_line_hash(text, number);
+        let _ = writeln!(out, "{marker} {number:>width$}#{hash}:{text}");
     }
 
-    let mut changed_indices: Vec<usize> = Vec::new();
-    let max_cmp = new_lines.len().min(old_lines.len());
-    for i in 0..max_cmp {
-        if old_lines[i] != new_lines[i] {
-            changed_indices.push(i);
+    let old = old.lines().collect::<Vec<_>>();
+    let new = new.lines().collect::<Vec<_>>();
+    let width = new.len().max(old.len()).to_string().len();
+    // Bound alignment work on unrelated files. The deadline only affects
+    // the quality of the displayed diff, never the edits written to disk.
+    let deadline = Instant::now() + Duration::from_millis(100);
+    let ops = capture_diff_slices_deadline(Algorithm::Myers, &old, &new, Some(deadline));
+    let mut diff = String::new();
+    for group in group_diff_ops(ops.clone(), 3) {
+        if !diff.is_empty() {
+            diff.push_str("  ...\n");
+        }
+        for op in group {
+            let equal = op.tag() == DiffTag::Equal;
+            if !equal {
+                for i in op.old_range() {
+                    line(&mut diff, '-', &old, i, width);
+                }
+            }
+            for i in op.new_range() {
+                line(&mut diff, if equal { ' ' } else { '+' }, &new, i, width);
+            }
         }
     }
-    for i in old_lines.len()..new_lines.len() {
-        changed_indices.push(i);
-    }
-    if old_lines.len() > new_lines.len() && !new_lines.is_empty() {
-        let last = new_lines.len() - 1;
-        if changed_indices.last() != Some(&last) {
-            changed_indices.push(last);
+
+    let mut anchors = String::new();
+    for group in group_diff_ops(ops, 5) {
+        if !anchors.is_empty() {
+            anchors.push_str("  ...\n");
+        }
+        for op in group {
+            for i in op.new_range() {
+                line(&mut anchors, ' ', &new, i, width);
+            }
         }
     }
-
-    if changed_indices.is_empty() {
-        return None;
-    }
-
-    let first_change = changed_indices.first()?;
-    let last_change = changed_indices.last()?;
-    let anchor_radius = 5usize;
-    let anchor_start = first_change.saturating_sub(anchor_radius);
-    let anchor_end = (last_change + anchor_radius).min(new_lines.len() - 1);
-
-    let width = new_lines.len().to_string().len();
-    let mut fresh_anchors = String::new();
-    for (i, line) in new_lines
-        .iter()
-        .enumerate()
-        .skip(anchor_start)
-        .take(anchor_end - anchor_start + 1)
-    {
-        let line_num = i + 1;
-        let hash = compute_line_hash(line, line_num);
-        let _ = std::fmt::write(
-            &mut fresh_anchors,
-            format_args!("  {line_num:>width$}#{hash}:{line}\n"),
-        );
-    }
-
-    let mut output = String::new();
-    output.push_str("\n<fresh-anchors>\n");
-    output.push_str(&fresh_anchors);
-    output.push_str("</fresh-anchors>");
-    output.push_str("\nLines have fresh anchors. Use these for subsequent edits to this region.");
-    Some(output)
+    let fresh = (!anchors.is_empty()).then(|| format!(
+        "\n<fresh-anchors>\n{anchors}</fresh-anchors>\nLines have fresh anchors. Use these for subsequent edits to this region."
+    ));
+    (diff, fresh)
 }
 
 // ── Tests ─────────────────────────────────────────────────────────────────
@@ -545,6 +469,61 @@ pub fn format_fresh_anchors(old_content: &str, new_content: &str) -> Option<Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn numbered_lines(count: usize) -> String {
+        use std::fmt::Write;
+        let mut text = String::new();
+        for n in 1..=count {
+            writeln!(text, "line {n}").unwrap();
+        }
+        text
+    }
+
+    #[test]
+    fn feedback_insert_near_top() {
+        let old = numbered_lines(532);
+        let new = old.replacen("line 90\n", "inserted\nline 90\n", 1);
+        let diff = format_hashline_diff(&old, &new);
+        let anchors = format_fresh_anchors(&old, &new).unwrap();
+        let added = diff.lines().filter(|l| l.starts_with('+')).count();
+        let removed = diff.lines().filter(|l| l.starts_with('-')).count();
+        // A single insertion used to report the entire shifted suffix twice.
+        assert!(diff.len() + anchors.len() < 1024);
+        assert_eq!((added, removed), (1, 0));
+        assert!(anchors.contains(&format!("91#{}:line 90", compute_line_hash("line 90", 91))));
+        assert!(!anchors.contains(":line 100\n"));
+        assert!(!diff.contains(":line 100\n"));
+    }
+
+    #[test]
+    fn feedback_preserves_shifted_punctuation_anchors() {
+        let (diff, anchors) = format_edit_feedback("header\n}\n", "header\nnew\n}\n");
+        let shifted = format!("3#{}:}}", compute_line_hash("}", 3));
+        assert!(diff.contains(&shifted));
+        assert!(anchors.unwrap().contains(&shifted));
+    }
+
+    #[test]
+    fn feedback_separates_distant_changes() {
+        let old = numbered_lines(100);
+        let new = old
+            .replace("line 2\n", "first\nextra\n")
+            .replace("line 99\n", "last\n");
+        let anchors = format_fresh_anchors(&old, &new).unwrap();
+        assert!(anchors.contains(":first\n") && anchors.contains(":last\n"));
+        assert!(!anchors.contains(":line 50\n"));
+        assert!(!format_hashline_diff(&old, &new).contains(":line 50\n"));
+    }
+
+    #[test]
+    fn feedback_deletions_keep_old_coordinates() {
+        let diff = format_hashline_diff("a\nb\nc", "a\nc");
+        assert!(diff.contains(&format!("- 2#{}:b", compute_line_hash("b", 2))));
+        assert!(!diff.contains("+ "));
+        assert!(format_hashline_diff("a", "").starts_with("- 1#"));
+        assert!(format_fresh_anchors("a", "").is_none());
+        assert_eq!(format_hashline_diff("same", "same"), "");
+    }
 
     #[test]
     fn test_deterministic_output_for_same_input() {

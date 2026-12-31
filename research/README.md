@@ -8,6 +8,8 @@ The [product documentation](../docs/src/SUMMARY.md) describes implemented behavi
 
 ## Start here
 
+- [Explicit workspace authority](workspace-authority.md) — a proposed comparison of manual handovers and read-only access to related projects.
+
 - [Environmental awareness: the manual and the live session](rho-research.md) — what failed in the first trial, what changed and what the follow-up established.
 - [Pi 1.12.0 reference report](pi-research.md) — the comparison that motivated the work.
 - [Model handling](model-handling.md) — can an engineer try another model and return without having to reset preferences?

@@ -94,8 +94,13 @@ model = "qwen3-8b"
 # Provider to use at startup (uses that provider's default_model if model not set)
 # provider = "openrouter"
 
-# Maximum model-tool-model round trips before the loop fails (default: 32)
+# Maximum model inferences per turn (default: 32)
 max_iterations = 32
+
+# Final inference: "hard_limit" (default) or "handover".
+# For a text-only handoff instead of another tool round, uncomment:
+# iteration_policy = "handover"
+# This reserves the last inference only when max_iterations >= 2.
 
 # Maximum retry attempts on transient errors (default: 4)
 retry_budget = 4
@@ -275,7 +280,8 @@ At startup, rho uses the matched catalog model's context window first. Only when
 | `provider.endpoint` | `--endpoint` | API endpoint URL (does not change `api`) |
 | `provider.api` | — | Protocol is config-only |
 | `provider.api_key_env` | `--api-key-env` | Env var holding the API key |
-| `agent.max_iterations` | `--max-iterations` | Max agent loop iterations |
+| `agent.max_iterations` | `--max-iterations` | Maximum model inferences per turn |
+| `agent.iteration_policy` | — | `hard_limit` (default) or `handover`; see [Iteration guard](core-concepts/agent-loop.md#iteration-guard) |
 | System prompt | `--system` | Override the system prompt |
 | Compact prompt | `--compact` | Use the minimal system prompt |
 | Provider consent | `--accept-external-provider` | Skip consent warning |

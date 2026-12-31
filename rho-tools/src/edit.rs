@@ -1,7 +1,7 @@
 //! `EditFile` tool: hashline-anchored editing with legacy exact-match support.
 
 use crate::error::ToolError;
-use crate::hashline::{apply_hashline_to_content, format_fresh_anchors, format_hashline_diff};
+use crate::hashline::{apply_hashline_to_content, format_edit_feedback};
 use async_trait::async_trait;
 use rho_core::newtypes::FilePath;
 use rho_core::{
@@ -268,14 +268,14 @@ impl EditFile {
                     );
                 }
 
-                let diff = format_hashline_diff(&content, &modified);
+                let (diff, anchors) = format_edit_feedback(&content, &modified);
                 if !diff.is_empty() {
                     output.push_str("\n<diff>\n");
                     output.push_str(&diff);
                     output.push_str("</diff>");
                 }
 
-                if let Some(anchors) = format_fresh_anchors(&content, &modified) {
+                if let Some(anchors) = anchors {
                     output.push_str(&anchors);
                 }
 

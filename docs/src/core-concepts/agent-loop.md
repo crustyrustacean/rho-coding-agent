@@ -147,7 +147,16 @@ A `CancellationToken` is checked at the top of each loop iteration and between t
 
 ## Iteration guard
 
-The loop terminates after `config.max_iterations` tool-call rounds (default: 32). This prevents infinite loops from misbehaving models. Terminates with `AgentResult.finish_reason = LoopFinishReason::MaxIterations`.
+`agent.max_iterations` limits model inferences per turn (default: 32). A response requesting several tools counts as one inference. Set `iteration_policy` in the existing `[agent]` section of `config.toml`:
+
+```toml
+[agent]
+max_iterations = 32
+iteration_policy = "handover"
+```
+
+- `hard_limit` (default): tools remain available through the last inference. If another inference is needed, rho reports `agent loop exceeded maximum iterations` before making the request.
+- `handover`: with a budget of at least two, rho reserves the last inference for text only. At 32, the first 31 may request tools. On the final inference the model is asked to answer normally if finished, or summarise progress, checks, outstanding work and the recommended next action. This handoff does not add a round or automatically resume work. With a budget of one, the single inference remains tool-capable.
 
 ## Stuck-loop detection
 
