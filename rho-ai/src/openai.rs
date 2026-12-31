@@ -658,7 +658,8 @@ impl OpenAiService {
             .http
             .post(&url)
             .header("Authorization", format!("Bearer {}", self.config.api_key))
-            .json(&body)
+            .json(&body);
+        let response = crate::types::apply_headers(response, &self.config.headers)
             .send()
             .await?;
 
@@ -828,6 +829,95 @@ impl Stream for OpenAiSseStream {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Start a one-shot local HTTP server and return its base URL plus a
+    /// handle that resolves to the raw request.
+    fn spawn_http_server(
+        status: &'static str,
+        response_body: &'static str,
+    ) -> (String, std::thread::JoinHandle<String>) {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::time::Duration;
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind local fixture server");
+        let address = listener.local_addr().expect("fixture server address");
+        let handle = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().expect("accept fixture request");
+            socket
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .expect("set fixture read timeout");
+            let mut request = Vec::new();
+            let mut buffer = [0_u8; 4096];
+            let mut expected_length = None;
+            loop {
+                let read = socket.read(&mut buffer).expect("read fixture request");
+                if read == 0 {
+                    break;
+                }
+                request.extend_from_slice(&buffer[..read]);
+                if expected_length.is_none()
+                    && let Some(header_end) = request.windows(4).position(|w| w == b"\r\n\r\n")
+                {
+                    let headers = String::from_utf8_lossy(&request[..header_end]);
+                    let content_length = headers
+                        .lines()
+                        .find_map(|line| {
+                            let (name, value) = line.split_once(':')?;
+                            name.eq_ignore_ascii_case("content-length")
+                                .then(|| value.trim().parse::<usize>().ok())
+                                .flatten()
+                        })
+                        .unwrap_or(0);
+                    expected_length = Some(header_end + 4 + content_length);
+                }
+                if expected_length.is_some_and(|length| request.len() >= length) {
+                    break;
+                }
+            }
+
+            let response = format!(
+                "HTTP/1.1 {status}\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response_body}",
+                response_body.len()
+            );
+            socket
+                .write_all(response.as_bytes())
+                .expect("write fixture response");
+            String::from_utf8(request).expect("fixture request is UTF-8")
+        });
+        (format!("http://{address}/v1/chat/completions"), handle)
+    }
+
+    #[tokio::test]
+    async fn service_sends_configured_extra_headers() {
+        use crate::LlmRequest;
+        use futures::StreamExt as _;
+
+        let sse_data = "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n\
+                       data: [DONE]\n\n";
+        let (endpoint, request_handle) = spawn_http_server("200 OK", sse_data);
+        let config = ProviderConfig::new("key", endpoint)
+            .with_header("HTTP-Referer", "https://rho-code.dev")
+            .with_header("X-Title", "rho");
+        let service = OpenAiService::new(config);
+        let request = LlmRequest::new("gpt-4o", vec![LlmMessage::User("hello".into())]);
+        let events = service
+            .chat_stream(request)
+            .await
+            .expect("request succeeds")
+            .collect::<Vec<_>>()
+            .await;
+        assert!(!events.is_empty());
+
+        let raw_request = request_handle.join().expect("fixture server joins");
+        let (headers, _) = raw_request
+            .split_once("\r\n\r\n")
+            .expect("HTTP request has headers and body");
+        let lower = headers.to_ascii_lowercase();
+        assert!(lower.contains("http-referer: https://rho-code.dev"));
+        assert!(lower.contains("x-title: rho"));
+        assert!(lower.contains("authorization: bearer key"));
+    }
 
     // ── Request builder tests ─────────────────────────────────────────────
 

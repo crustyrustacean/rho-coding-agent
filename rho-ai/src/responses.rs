@@ -677,13 +677,15 @@ impl ResponsesService {
     ) -> Result<EventStream, ProviderError> {
         let body = build_request(request)?;
         let url = responses_url(&self.config.base_url);
-        let response = self
-            .http
-            .post(url)
-            .bearer_auth(&self.config.api_key)
-            .json(&body)
-            .send()
-            .await?;
+        let response = crate::types::apply_headers(
+            self.http
+                .post(url)
+                .bearer_auth(&self.config.api_key)
+                .json(&body),
+            &self.config.headers,
+        )
+        .send()
+        .await?;
 
         let status = response.status();
         if !status.is_success() {
@@ -1426,6 +1428,34 @@ mod tests {
         assert_eq!(json["model"], "gpt-5");
         assert_eq!(json["input"][0]["content"], "hello");
         assert_eq!(json["store"], false);
+    }
+
+    #[tokio::test]
+    async fn service_sends_configured_extra_headers() {
+        use futures::StreamExt as _;
+
+        let fixture = include_str!("../tests/fixtures/responses/text-and-usage.sse");
+        let (endpoint, request_handle) = spawn_http_server("200 OK", fixture);
+        let config = ProviderConfig::new("secret-key", endpoint)
+            .with_header("HTTP-Referer", "https://rho-code.dev")
+            .with_header("X-Title", "rho");
+        let service = ResponsesService::new(config);
+        let request = LlmRequest::new("gpt-5", vec![LlmMessage::User("hello".into())]);
+        let events = service
+            .chat_stream(request)
+            .await
+            .expect("request succeeds")
+            .collect::<Vec<_>>()
+            .await;
+        assert_eq!(events.len(), 3);
+
+        let raw_request = request_handle.join().expect("fixture server joins");
+        let (headers, _) = raw_request
+            .split_once("\r\n\r\n")
+            .expect("HTTP request has headers and body");
+        let lower = headers.to_ascii_lowercase();
+        assert!(lower.contains("http-referer: https://rho-code.dev"));
+        assert!(lower.contains("x-title: rho"));
     }
 
     #[tokio::test]

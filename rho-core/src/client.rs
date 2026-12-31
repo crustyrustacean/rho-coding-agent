@@ -32,6 +32,11 @@ pub struct RhoAiClient {
     models_endpoint: Option<String>,
     /// Wire protocol selected for generation requests.
     protocol: ApiProtocol,
+    /// Extra HTTP headers attached to generation requests.
+    ///
+    /// Populated automatically for OpenRouter endpoints so the provider
+    /// attributes traffic to rho in its Activity log.
+    headers: Vec<(String, String)>,
 }
 
 impl RhoAiClient {
@@ -46,12 +51,7 @@ impl RhoAiClient {
         api_key: Option<String>,
         protocol: ApiProtocol,
     ) -> Self {
-        Self {
-            endpoint: endpoint.into(),
-            api_key,
-            models_endpoint: None,
-            protocol,
-        }
+        Self::with_models_endpoint_and_protocol(endpoint, api_key, None, protocol)
     }
 
     /// Create a new client with an explicit models endpoint.
@@ -72,23 +72,52 @@ impl RhoAiClient {
     }
 
     /// Create a client with explicit model discovery and request protocol.
+    ///
+    /// All other constructors funnel through this one, so OpenRouter
+    /// attribution headers are derived in exactly one place.
     pub fn with_models_endpoint_and_protocol(
         endpoint: impl Into<String>,
         api_key: Option<String>,
         models_endpoint: Option<String>,
         protocol: ApiProtocol,
     ) -> Self {
+        let endpoint = endpoint.into();
+        let headers = if is_openrouter_endpoint(&endpoint) {
+            Self::openrouter_attribution_headers()
+        } else {
+            Vec::new()
+        };
         Self {
-            endpoint: endpoint.into(),
+            endpoint,
             api_key,
             models_endpoint,
             protocol,
+            headers,
         }
+    }
+
+    /// `HTTP-Referer` and `X-Title` values OpenRouter uses to attribute
+    /// requests to the calling app in its Activity log.
+    fn openrouter_attribution_headers() -> Vec<(String, String)> {
+        vec![
+            ("HTTP-Referer".to_owned(), "https://rho-code.dev".to_owned()),
+            ("X-Title".to_owned(), "rho".to_owned()),
+        ]
     }
 
     /// Build rho-ai's shared provider configuration.
     fn service_config(&self) -> rho_ai::ProviderConfig {
-        rho_ai::ProviderConfig::new(self.api_key.clone().unwrap_or_default(), &self.endpoint)
+        let mut config =
+            rho_ai::ProviderConfig::new(self.api_key.clone().unwrap_or_default(), &self.endpoint);
+        config.headers = self.headers.clone();
+        config
+    }
+
+    /// Extra HTTP headers attached to generation requests (empty for most
+    /// providers; OpenRouter endpoints carry attribution headers).
+    #[must_use]
+    pub fn headers(&self) -> &[(String, String)] {
+        &self.headers
     }
 
     /// The configured endpoint URL.
@@ -208,6 +237,19 @@ pub fn is_local_endpoint(endpoint: &str) -> bool {
         .ok()
         .and_then(|u| u.host_str().map(String::from))
         .is_some_and(|h| matches!(h.as_str(), "localhost" | "127.0.0.1" | "::1" | "[::1]"))
+}
+
+/// Determine whether an endpoint URL points at OpenRouter's API host.
+///
+/// The host must match `openrouter.ai` exactly (case-insensitive): path
+/// segments and subdomains do not count, and unparseable URLs are never
+/// OpenRouter.
+#[must_use]
+pub fn is_openrouter_endpoint(endpoint: &str) -> bool {
+    url::Url::parse(endpoint)
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_ascii_lowercase))
+        .is_some_and(|h| h == "openrouter.ai")
 }
 
 // ── Legacy types for backward compatibility ──────────────────────────────────
@@ -580,5 +622,57 @@ mod tests {
         assert!(!is_local_endpoint(
             "https://api.localhost-fake.evil.com/v1/chat/completions"
         ));
+    }
+
+    // ── OpenRouter endpoint detection ────────────────────────────────────
+
+    #[test]
+    fn openrouter_detection_matches_host_exactly() {
+        assert!(is_openrouter_endpoint(
+            "https://openrouter.ai/api/v1/chat/completions"
+        ));
+        assert!(is_openrouter_endpoint(
+            "https://OPENROUTER.AI/api/v1/chat/completions"
+        ));
+    }
+
+    #[test]
+    fn openrouter_detection_rejects_other_hosts() {
+        assert!(!is_openrouter_endpoint(
+            "http://localhost:1234/v1/chat/completions"
+        ));
+        assert!(!is_openrouter_endpoint(
+            "https://api.openai.com/v1/chat/completions"
+        ));
+        // A path segment must not satisfy a host check.
+        assert!(!is_openrouter_endpoint(
+            "https://evil.com/openrouter.ai/api/v1/chat/completions"
+        ));
+        // A subdomain must not satisfy an exact host check.
+        assert!(!is_openrouter_endpoint(
+            "https://openrouter.ai.evil.example/v1/chat/completions"
+        ));
+        assert!(!is_openrouter_endpoint("not a url"));
+    }
+
+    #[test]
+    fn openrouter_client_populates_attribution_headers() {
+        let client = RhoAiClient::new(
+            "https://openrouter.ai/api/v1/chat/completions",
+            Some("key".to_owned()),
+        );
+        assert_eq!(
+            client.headers(),
+            &[
+                ("HTTP-Referer".to_owned(), "https://rho-code.dev".to_owned(),),
+                ("X-Title".to_owned(), "rho".to_owned()),
+            ]
+        );
+    }
+
+    #[test]
+    fn local_client_has_no_extra_headers() {
+        let client = RhoAiClient::new("http://localhost:1234/v1", None);
+        assert!(client.headers().is_empty());
     }
 }

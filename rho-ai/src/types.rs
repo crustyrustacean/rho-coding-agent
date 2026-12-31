@@ -197,16 +197,32 @@ pub struct ProviderConfig {
     pub api_key: String,
     /// Base URL for the API endpoint.
     pub base_url: String,
+    /// Extra HTTP headers sent with every request (kept in order).
+    ///
+    /// OpenRouter identifies calling apps through the `HTTP-Referer` and
+    /// `X-Title` headers; other transports ignore unknown headers.
+    pub headers: Vec<(String, String)>,
 }
 
 impl ProviderConfig {
-    /// Creates a new provider configuration.
+    /// Creates a new provider configuration with no extra headers.
     #[must_use]
     pub fn new(api_key: impl Into<String>, base_url: impl Into<String>) -> Self {
         Self {
             api_key: api_key.into(),
             base_url: base_url.into(),
+            headers: Vec::new(),
         }
+    }
+
+    /// Returns a config with one extra HTTP header appended.
+    ///
+    /// Later calls with the same name are appended, not replaced; the
+    /// transport sends duplicates and the server picks its own policy.
+    #[must_use]
+    pub fn with_header(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
+        self.headers.push((name.into(), value.into()));
+        self
     }
 }
 
@@ -364,4 +380,83 @@ pub enum Backend {
     Anthropic,
     /// `Google Gemini`.
     Google,
+}
+
+/// Attach configured extra headers to an outgoing request builder.
+///
+/// Invalid names or values are skipped rather than failing the request —
+/// header attachment must not turn a working provider call into an error.
+/// The builder is returned unchanged when [`ProviderConfig::headers`] is empty.
+pub fn apply_headers(
+    mut builder: reqwest::RequestBuilder,
+    headers: &[(String, String)],
+) -> reqwest::RequestBuilder {
+    for (name, value) in headers {
+        if let (Ok(name), Ok(value)) = (
+            reqwest::header::HeaderName::from_bytes(name.as_bytes()),
+            reqwest::header::HeaderValue::from_str(value),
+        ) {
+            builder = builder.header(name, value);
+        } else {
+            tracing::debug!(header = %name, "skipping invalid extra header");
+        }
+    }
+    builder
+}
+
+#[cfg(test)]
+mod provider_config_tests {
+    use super::{ProviderConfig, apply_headers};
+
+    #[test]
+    fn new_config_has_no_extra_headers() {
+        let config = ProviderConfig::new("key", "http://localhost:1234/v1");
+        assert!(config.headers.is_empty());
+    }
+
+    #[test]
+    fn with_header_appends_in_order() {
+        let config = ProviderConfig::new("key", "http://localhost:1234/v1")
+            .with_header("HTTP-Referer", "https://rho-code.dev")
+            .with_header("X-Title", "rho");
+        assert_eq!(
+            config.headers,
+            vec![
+                ("HTTP-Referer".to_owned(), "https://rho-code.dev".to_owned(),),
+                ("X-Title".to_owned(), "rho".to_owned()),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn apply_headers_attaches_configured_pairs() {
+        let client = reqwest::Client::new();
+        let builder = client
+            .head("http://127.0.0.1:1/")
+            .header("Authorization", "Bearer test");
+        let builder = apply_headers(builder, &[("X-Title".to_owned(), "rho".to_owned())]);
+        let request = builder.build().expect("request builds");
+        let get = |name| request.headers().get(name).and_then(|v| v.to_str().ok());
+        assert_eq!(get("x-title"), Some("rho"));
+        assert_eq!(get("authorization"), Some("Bearer test"));
+    }
+
+    #[test]
+    fn apply_headers_skips_invalid_entries_without_panicking() {
+        let client = reqwest::Client::new();
+        let builder = client.head("http://127.0.0.1:1/");
+        let builder = apply_headers(
+            builder,
+            &[
+                ("bad name with space".to_owned(), "v".to_owned()),
+                ("x-good".to_owned(), "bad value \u{7f}".to_owned()),
+                ("x-ok".to_owned(), "fine".to_owned()),
+            ],
+        );
+        let request = builder.build().expect("request builds");
+        let get = |name| request.headers().get(name).and_then(|v| v.to_str().ok());
+        assert_eq!(get("x-ok"), Some("fine"));
+        assert!(request.headers().get("bad name with space").is_none());
+        assert!(request.headers().get("x-good").is_none());
+    }
 }
