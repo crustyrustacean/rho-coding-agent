@@ -8,9 +8,9 @@ categories = ["engineering"]
 
 How can a coding agent actually help an engineer understand a problem and make better decisions?
 
-That is the central question behind **Rho Engineering** — and the reason this blog exists alongside the [rho research notebook](https://github.com/crustyrustacean/rho-coding-agent/tree/trunk/research). It is easy to ship a new prompt, tool, or heuristic and assume it helped because a session finished in fewer turns. A shorter session might mean the agent worked efficiently, or it might mean it skipped verification and guessed. Without disciplined comparisons, we cannot tell the difference.
+That is the central question behind **Rho Engineering**, and the reason this blog exists alongside the [rho research notebook](https://github.com/crustyrustacean/rho-coding-agent/tree/trunk/research). It is easy to ship a new prompt, tool, or heuristic and assume it helped because a session finished in fewer turns. A shorter session might mean the agent worked efficiently, or it might mean it skipped verification and guessed. Without disciplined comparisons, we cannot tell the difference.
 
-Going forward, this space will document what we are testing, what we build, what works, and — just as importantly — what turns out to be inconclusive or wrong. A study design is not a feature announcement, and an informal observation is not a benchmark.
+Going forward, this space will document what we are testing, what we build, what works, and what turns out to be inconclusive or wrong. A study design is not a feature announcement, and an informal observation is not a benchmark.
 
 Here is an overview of the areas I will be exploring first.
 
@@ -18,7 +18,7 @@ Here is an overview of the areas I will be exploring first.
 
 An agent working inside a harness needs to answer two different kinds of questions: *how does rho work in general?* and *what is actually true of this session right now?*
 
-In an early trial, giving rho access to its own bundled manual (`rho_docs`) let the model answer questions about configuration, branch history, and context-file trust accurately. Yet when asked for its active context window, it read a fallback value out of `config.toml` rather than the larger window resolved from the model catalog. Exposing live session identity and runtime state (`rho_status`) alongside clearer documentation resolved the mismatch in follow-up checks — though because those changes landed together, we still need a matched comparison to isolate how much came from live status versus better prose.
+In an early trial, giving rho access to its own bundled manual (`rho_docs`) let the model answer questions about configuration, branch history, and context-file trust accurately. Yet when asked for its active context window, it read a fallback value out of `config.toml` rather than the larger window resolved from the model catalog. Exposing live session identity and runtime state (`rho_status`) alongside clearer documentation resolved the mismatch in follow-up checks. Because the two changes landed together, we still need a matched comparison to isolate how much came from live status versus better prose.
 
 ## 2. Model handling and round-trip consistency
 
@@ -32,12 +32,9 @@ The first study here (`MH-01`) tests round-trip consistency completely offline a
 
 Every agent loop needs an iteration ceiling to stop runaway loops, and rho enforces that cap before requesting inference and offers an opt-in final handover turn. What we do *not* yet know is whether telling the model about its remaining budget improves outcomes.
 
-There are two competing hypotheses:
+There are two competing hypotheses. Advance notice might help: the agent can plan, batch tool calls, and conclude cleanly. It might equally hurt, nudging the model toward premature completion or skipped checks just to beat the clock.
 
-- **Advance notice helps** the agent plan, batch tool calls, and conclude cleanly.
-- **Advance notice hurts** by nudging the model toward premature completion or skipped checks just to beat the clock.
-
-We will compare four conditions under the same hard cap — hard ceiling only, initial notice, sparse reminders near exhaustion, and a combined setup with a reserved handover — scoring independently verified completion, skipped checks, and false completion claims rather than turn count alone.
+We will compare four conditions under the same hard cap: hard ceiling only, initial notice, sparse reminders near exhaustion, and a combined setup with a reserved handover. Scoring weighs independently verified completion, skipped checks, and false completion claims rather than turn count alone.
 
 ## 4. Resuming work without repeating constraints
 
@@ -49,16 +46,11 @@ The `ENV-04` study asks a concrete question: if an important constraint sits out
 
 Session logs live with a repository on one machine. Move to another computer or a related repository and a fresh session starts blind; a short manual Markdown handover note often gets the investigation moving again without needing the full transcript.
 
-We want to test whether selective recall from a shared, human-editable knowledge base — searching and reading individual records by ID, with no automatic writes — can recover a decision, its rationale, and an open question as reliably as a manual handover. Just as important is the failure mode: when the service is offline, the agent should say it could not check rather than claiming no decision exists, while keeping local work unobstructed.
+We want to test whether selective recall from a shared, human-editable knowledge base (searching and reading individual records by ID, with no automatic writes) can recover a decision, its rationale, and an open question as reliably as a manual handover. Just as important is the failure mode: when the service is offline, the agent should say it could not check rather than claiming no decision exists, while keeping local work unobstructed.
 
 ## 6. Capability discovery and parked questions
 
-Beyond those active designs, a few deeper questions are lined up in the notebook:
-
-- **Capability discovery (`ENV-05`)**: When tools are added, changed, or removed while a conversation is open, does the agent pick up the change from updated schemas alone, or does a short change notice reduce stale calls?
-- **Specialized vs. general tools**: At equal permissions, do specialized tools reduce unnecessary work and wrong-tool calls compared to a smaller general toolset?
-- **Adaptive resolution**: When an earlier topic returns, can selective history retrieval preserve original constraints better than a sliding window at the same token budget?
-- **Loop detection**: Can a repetition warning distinguish a genuinely stalled loop from a useful recheck of an unchanged file?
+Beyond those active designs, a few deeper questions are lined up in the notebook. When tools are added, changed, or removed while a conversation is open (`ENV-05`), does the agent pick up the change from updated schemas alone, or does a short change notice reduce stale calls? At equal permissions, do specialized tools reduce unnecessary work and wrong-tool calls compared to a smaller general toolset? When an earlier topic returns, can selective history retrieval preserve original constraints better than a sliding window at the same token budget? And can a repetition warning distinguish a genuinely stalled loop from a useful recheck of an unchanged file?
 
 ## How these studies will be run
 

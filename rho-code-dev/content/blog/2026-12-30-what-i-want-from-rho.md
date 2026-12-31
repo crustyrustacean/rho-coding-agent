@@ -47,7 +47,7 @@ The paper rho found was J. C. R. Licklider's [*Man-Computer Symbiosis*](https://
 
 That's where I want company.
 
-Sometimes I want to ask whether a crate is a reasonable fit, look at the alternatives and decide to leave well enough alone. Sometimes I want to work through a compiler diagnostic. At the end of the day I might want a second pair of eyes on a Git diff, particularly if the most useful advice is that three of those files have no business being in the commit.
+Sometimes I want to ask whether a crate is a reasonable fit, look at the alternatives and decide to leave well enough alone. Sometimes I want to work through a compiler diagnostic. Other times I might want a second pair of eyes on a Git diff, particularly if the most useful advice is that three of those files have no business being in the commit.
 
 I'm quite happy for rho to run the tests and count the lines. I'd like it to show me the evidence, tell me what it couldn't establish and leave room for me to say, halfway through, “Hang on. I think we're asking the wrong question.”
 
