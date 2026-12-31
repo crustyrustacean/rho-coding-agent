@@ -16,6 +16,7 @@ A local coding agent written in Rust. `rho` runs as a headless process communica
 - ⚙️ **Configurable** — two-tier TOML config (user-level `~/.rho/config.toml` + project-level `.rho/config.toml`), per-tool approval policies, command denylist
 - 🧠 **Local and remote models** — native OpenAI Responses plus Chat Completions compatibility for LM Studio, Ollama, Groq, OpenRouter, DeepInfra, Z.ai, and custom endpoints, with named presets and multi-provider support
 - 🔌 **JSON-RPC 2.0** — headless protocol over stdin/stdout for embedding in editors, bots, and custom UIs. [OpenRPC schema](docs/rpc-schema/openrpc.json) available for client generation.
+- 🌐 **Opt-in remote MCP tools** — allowlisted remote servers from the user-level config, every call behind the approval gate (local-only `--ollama` launches skip MCP)
 
 ## Quick Start
 
@@ -87,6 +88,7 @@ rho [OPTIONS]
 
 Options:
   -m, --model <MODEL>                    Model identifier (uses config default if omitted)
+      --ollama                           Use only local Ollama on localhost:11434 (see Quick Start)
   -s, --system <SYSTEM>                  Override the system prompt
       --compact                          Use a compact prompt for small-context models (~100 tokens)
       --root <ROOT>                      Project/sandbox root (auto-detected if omitted)
@@ -225,7 +227,7 @@ rho treats model output as untrusted and applies defense-in-depth:
 ┌─────────────────────────────────────────────────┐
 │                   rho (binary)                   │  ← Headless JSON-RPC 2.0 agent
 ├─────────────────────────────────────────────────┤
-│            rho-tools      rho-memory             │  ← Built-in tools / Knowledge base
+│          rho-tools   rho-memory   rho-mcp        │  ← Built-in tools / Knowledge base / Opt-in remote MCP
 ├─────────────────────────────────────────────────┤
 │            rho-highlight                          │  ← Tree-sitter syntax analysis
 ├─────────────────────────────────────────────────┤
@@ -236,7 +238,7 @@ rho treats model output as untrusted and applies defense-in-depth:
    rho-test-helpers   ← Dev-only: mocks, fixtures, tempdir helpers
 ```
 
-**Dependency rule:** crates only depend on layers below them. `rho-ai` is the lowest layer; `rho-core` depends on it for the `LlmService` trait. `rho-highlight` and `rho-memory` depend on `rho-core`. `rho-tools` depends on `rho-core`, `rho-highlight`, and `rho-memory`. The binary assembles everything.
+**Dependency rule:** crates only depend on layers below them. `rho-ai` is the lowest layer; `rho-core` depends on it for the `LlmService` trait. `rho-highlight`, `rho-memory`, and `rho-mcp` depend on `rho-core`. `rho-tools` depends on `rho-core`, `rho-highlight`, and `rho-memory`. The binary assembles everything, including registering any user-configured remote MCP servers at startup.
 
 ## Development
 
@@ -295,11 +297,13 @@ rho-ai/               # Unified LLM provider abstraction (streaming, retry, SSE)
 rho-core/             # Agent kernel (loop, types, traits, config)
 rho-protocol/         # Pure-serde wire types, Transport trait, OpenRPC schema
 rho-tools/            # Built-in tools (files, search, shell, rust tooling, memory)
+rho-mcp/              # Opt-in remote MCP client (rmcp, user-level allowlist)
 rho-memory/           # Persistent knowledge base (SQLite/FTS5)
 rho-highlight/        # Tree-sitter syntax analysis
 rho-test-helpers/     # Shared test utilities (dev-only)
 rho-schema-gen/       # OpenRPC schema generation (cargo xtask schema)
 xtask/                # Dev task runner
+rho-code-dev/         # Source for rho-code.dev (taxus static site)
 ```
 
 ## Community Discord - Coming Soon
