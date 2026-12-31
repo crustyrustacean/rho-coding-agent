@@ -199,7 +199,7 @@ pub struct ProviderConfig {
     pub base_url: String,
     /// Extra HTTP headers sent with every request (kept in order).
     ///
-    /// OpenRouter identifies calling apps through the `HTTP-Referer` and
+    /// `OpenRouter` identifies calling apps through the `HTTP-Referer` and
     /// `X-Title` headers; other transports ignore unknown headers.
     pub headers: Vec<(String, String)>,
 }
@@ -411,7 +411,7 @@ mod provider_config_tests {
     #[test]
     fn new_config_has_no_extra_headers() {
         let config = ProviderConfig::new("key", "http://localhost:1234/v1");
-        assert!(config.headers.is_empty());
+        assert_eq!(config.headers, Vec::new());
     }
 
     #[test]

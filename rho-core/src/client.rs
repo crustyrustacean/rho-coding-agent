@@ -34,7 +34,7 @@ pub struct RhoAiClient {
     protocol: ApiProtocol,
     /// Extra HTTP headers attached to generation requests.
     ///
-    /// Populated automatically for OpenRouter endpoints so the provider
+    /// Populated automatically for `OpenRouter` endpoints so the provider
     /// attributes traffic to rho in its Activity log.
     headers: Vec<(String, String)>,
 }
@@ -73,7 +73,7 @@ impl RhoAiClient {
 
     /// Create a client with explicit model discovery and request protocol.
     ///
-    /// All other constructors funnel through this one, so OpenRouter
+    /// All other constructors funnel through this one, so `OpenRouter`
     /// attribution headers are derived in exactly one place.
     pub fn with_models_endpoint_and_protocol(
         endpoint: impl Into<String>,
@@ -96,7 +96,7 @@ impl RhoAiClient {
         }
     }
 
-    /// `HTTP-Referer` and `X-Title` values OpenRouter uses to attribute
+    /// `HTTP-Referer` and `X-Title` values `OpenRouter` uses to attribute
     /// requests to the calling app in its Activity log.
     fn openrouter_attribution_headers() -> Vec<(String, String)> {
         vec![
@@ -109,12 +109,12 @@ impl RhoAiClient {
     fn service_config(&self) -> rho_ai::ProviderConfig {
         let mut config =
             rho_ai::ProviderConfig::new(self.api_key.clone().unwrap_or_default(), &self.endpoint);
-        config.headers = self.headers.clone();
+        config.headers.clone_from(&self.headers);
         config
     }
 
     /// Extra HTTP headers attached to generation requests (empty for most
-    /// providers; OpenRouter endpoints carry attribution headers).
+    /// providers; `OpenRouter` endpoints carry attribution headers).
     #[must_use]
     pub fn headers(&self) -> &[(String, String)] {
         &self.headers
@@ -239,11 +239,11 @@ pub fn is_local_endpoint(endpoint: &str) -> bool {
         .is_some_and(|h| matches!(h.as_str(), "localhost" | "127.0.0.1" | "::1" | "[::1]"))
 }
 
-/// Determine whether an endpoint URL points at OpenRouter's API host.
+/// Determine whether an endpoint URL points at `OpenRouter`'s API host.
 ///
 /// The host must match `openrouter.ai` exactly (case-insensitive): path
 /// segments and subdomains do not count, and unparseable URLs are never
-/// OpenRouter.
+/// `OpenRouter`.
 #[must_use]
 pub fn is_openrouter_endpoint(endpoint: &str) -> bool {
     url::Url::parse(endpoint)
@@ -673,6 +673,6 @@ mod tests {
     #[test]
     fn local_client_has_no_extra_headers() {
         let client = RhoAiClient::new("http://localhost:1234/v1", None);
-        assert!(client.headers().is_empty());
+        assert_eq!(client.headers(), &[]);
     }
 }
