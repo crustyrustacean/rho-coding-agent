@@ -42,6 +42,7 @@ echo '{"jsonrpc":"2.0","method":"prompt","params":{"message":"explain this funct
 | `listSessions` | — | List previous sessions for project |
 | `compact` | — | Trigger context compaction |
 | `resumeSession` | `{path: string}` | Resume a previous session from JSONL |
+| `importSession` | `{jsonl: string}` | Import a session archive as a NEW local copy for this project; returns `{sessionId, entryCount, path}`. Only on a rho that reports `features.sessionTransfer` in `getState` |
 | `newSession` | — | Start a fresh session (preserves model, provider, tools) |
 | `listTools` | — | List registered tools with schemas and risk levels |
 | `fork` | — | Fork the session: create a new branch cursor (the previously active cursor stays active) |
@@ -150,6 +151,30 @@ RPC mode supports the same session options:
 New session files use JSONL v3. Resuming a v1/v2 file preserves its original header and appends `Usage` records as requests complete. Older builds may not read files containing those records; back up sessions before downgrading.
 
 Use `getSessionStats` to monitor context usage and `compact` to free space when the context fills up.
+
+### Importing a session
+
+`importSession` takes a whole JSONL archive as one string and publishes it as a
+new session in this project's store: a fresh session id and file name, the
+current working directory, no link back to the archive's origin. The records,
+their order, the branch tree, cursors, resolutions and usage history are kept
+as they were; nothing in them is re-executed, and no provider is called. The
+original archive is not modified. Importing the same archive twice makes two
+independent copies.
+
+The archive is validated whole before anything is written: UTF-8 JSONL, one
+header of a supported format version, unique entry ids, a tree whose links
+resolve and whose order is the native one, cursors and resolutions that point
+at real entries. Unlike loading a local session after a crash, import does not
+recover from a damaged record - a bad archive is refused naming the record
+(`invalid session archive: record N ...`) and nothing is published. Records
+the current build cannot represent, and a pending tool call at the end, are
+refused the same way. Importing is refused while a turn is running.
+
+`getState` advertises the feature (`features.sessionTransfer`) and the largest
+archive it takes (`limits.maxImportBytes`, 16 MiB); an archive past it is
+refused without being read whole. The path returned is the one `listSessions`
+reports, so a client can select the copy by it.
 
 ## Branch management
 
