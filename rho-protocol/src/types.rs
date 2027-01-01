@@ -84,6 +84,21 @@ pub struct ImportSessionResult {
     pub entry_count: u64,
 }
 
+/// Result for `exportSession`. The whole session file as written, so an
+/// `importSession` of it reproduces the tree; every branch, not the active
+/// context. The session itself is not modified.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct ExportSessionResult {
+    /// The session's id, as `getState` reports it.
+    pub session_id: String,
+    /// The complete JSONL, UTF-8.
+    pub jsonl: String,
+    /// `Entry` records in the archive, as `listSessions` would count them.
+    pub entry_count: u64,
+}
+
 /// Params for the `approvalResponse` method.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -149,6 +164,10 @@ pub struct GetStateResult {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ServerFeatures {
+    /// `exportSession` is available: the active session can be exported as
+    /// its native JSONL, every branch. Missing means unavailable.
+    #[serde(default)]
+    pub session_export: bool,
     /// `importSession` is available: a JSONL archive can be imported as a
     /// new local copy. (`exportSession` and `previewTranscript` follow.)
     #[serde(default)]
@@ -160,6 +179,10 @@ pub struct ServerFeatures {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ServerLimits {
+    /// Largest session `exportSession` will read, in bytes. Same figure as
+    /// `maxImportBytes` on this build.
+    #[serde(default)]
+    pub max_export_bytes: u64,
     /// Largest `importSession.params.jsonl`, in bytes, the server accepts.
     #[serde(default)]
     pub max_import_bytes: u64,

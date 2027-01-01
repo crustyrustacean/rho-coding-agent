@@ -39,6 +39,7 @@ const DISPATCHED_METHODS: &[&str] = &[
     "compact",
     "resumeSession",
     "importSession",
+    "exportSession",
     "listTools",
     "fork",
     "listBranches",

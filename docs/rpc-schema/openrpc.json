@@ -533,6 +533,11 @@
             "ServerFeatures": {
               "description": "What this server can do beyond the original method set.",
               "properties": {
+                "sessionExport": {
+                  "default": false,
+                  "description": "`exportSession` is available: the active session can be exported as\nits native JSONL, every branch. Missing means unavailable.",
+                  "type": "boolean"
+                },
                 "sessionTransfer": {
                   "default": false,
                   "description": "`importSession` is available: a JSONL archive can be imported as a\nnew local copy. (`exportSession` and `previewTranscript` follow.)",
@@ -544,6 +549,13 @@
             "ServerLimits": {
               "description": "The limits a server enforces, for a frontend to check before sending.",
               "properties": {
+                "maxExportBytes": {
+                  "default": 0,
+                  "description": "Largest session `exportSession` will read, in bytes. Same figure as\n`maxImportBytes` on this build.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
                 "maxImportBytes": {
                   "default": 0,
                   "description": "Largest `importSession.params.jsonl`, in bytes, the server accepts.",
@@ -1200,6 +1212,41 @@
             "entryCount"
           ],
           "title": "ImportSessionResult",
+          "type": "object"
+        }
+      }
+    },
+    {
+      "description": "Export the active session as its native JSONL: every record in order, every branch, resolutions, cursors and usage - not the active context. Idle only (a turn queued ahead of it runs first). Refused for an ephemeral session, a torn file or a file past `limits.maxExportBytes`. Advertised as `features.sessionExport` in `getState`.",
+      "name": "exportSession",
+      "params": [],
+      "result": {
+        "description": "Result for `exportSession`. The whole session file as written, so an\n`importSession` of it reproduces the tree; every branch, not the active\ncontext. The session itself is not modified.",
+        "name": "result",
+        "schema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "properties": {
+            "entryCount": {
+              "description": "`Entry` records in the archive, as `listSessions` would count them.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "jsonl": {
+              "description": "The complete JSONL, UTF-8.",
+              "type": "string"
+            },
+            "sessionId": {
+              "description": "The session's id, as `getState` reports it.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "sessionId",
+            "jsonl",
+            "entryCount"
+          ],
+          "title": "ExportSessionResult",
           "type": "object"
         }
       }

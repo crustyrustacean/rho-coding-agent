@@ -43,6 +43,7 @@ echo '{"jsonrpc":"2.0","method":"prompt","params":{"message":"explain this funct
 | `compact` | — | Trigger context compaction |
 | `resumeSession` | `{path: string}` | Resume a previous session from JSONL |
 | `importSession` | `{jsonl: string}` | Import a session archive as a NEW local copy for this project; returns `{sessionId, entryCount, path}`. Only on a rho that reports `features.sessionTransfer` in `getState` |
+| `exportSession` | — | Export the active session as its native JSONL, every branch; returns `{sessionId, jsonl, entryCount}`. Idle only; refused for an ephemeral session, a torn file or one past `limits.maxExportBytes`. Only on a rho that reports `features.sessionExport` in `getState` |
 | `newSession` | — | Start a fresh session (preserves model, provider, tools) |
 | `listTools` | — | List registered tools with schemas and risk levels |
 | `fork` | — | Fork the session: create a new branch cursor (the previously active cursor stays active) |
@@ -175,6 +176,23 @@ refused the same way. Importing is refused while a turn is running.
 archive it takes (`limits.maxImportBytes`, 16 MiB); an archive past it is
 refused without being read whole. The path returned is the one `listSessions`
 reports, so a client can select the copy by it.
+
+### Exporting a session
+
+`exportSession` takes no params: the active session is the one to export, and
+the client owns where the text goes (the common Save dialog, in rho-win32).
+The result's `jsonl` is the session's file whole - every record in the order
+written, trunk and every detour, resolutions, cursors and usage - not the
+active context, and nothing regenerated, so an `importSession` of it
+reproduces the tree. The session itself is not modified beyond a flush it
+needed anyway.
+
+A turn queued ahead of an export runs first (the RPC worker is serial), so
+the session is idle by the time the export reads it. Refused, without
+content: an ephemeral session (`--ephemeral`; no file), a file past
+`limits.maxExportBytes` (16 MiB, the same figure as import), and a torn file
+- a last record cut mid-write names the record and is never exported as if
+whole. `getState` advertises `features.sessionExport`.
 
 ## Branch management
 

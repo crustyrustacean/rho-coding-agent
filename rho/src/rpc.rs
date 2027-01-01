@@ -84,14 +84,15 @@ use rho_core::{
 };
 use rho_protocol::{
     AgentErrorParams, AgentStartParams, ApprovalRequestParams, BranchEntry, EmptyResult,
-    ForkResult, GetHistoryResult, GetMessagesResult, GetStateResult, ImportSessionParams,
-    ImportSessionResult, ListBranchesResult, ListModelsResult, ListProvidersResult,
-    ListSessionsResult, ListToolsResult, MessageDeltaParams, ModelEntry, NameBranchParams,
-    NameBranchResult, NewSessionResult, PromptErrorResult, PromptParams, PromptResult,
-    ProviderEntry, ReadyParams, ReasoningDeltaParams, ResumeSessionParams, ResumeSessionResult,
-    ServerFeatures, ServerLimits, SessionEntry, SetModelParams, SetModelResult, StateChangeParams,
-    SwitchBranchParams, SwitchBranchResult, ToolCallParams, ToolDeniedParams, ToolEntry,
-    ToolResultParams, UsageContextWire, UsageDeltaWire, UsageParams, notification,
+    ExportSessionResult, ForkResult, GetHistoryResult, GetMessagesResult, GetStateResult,
+    ImportSessionParams, ImportSessionResult, ListBranchesResult, ListModelsResult,
+    ListProvidersResult, ListSessionsResult, ListToolsResult, MessageDeltaParams, ModelEntry,
+    NameBranchParams, NameBranchResult, NewSessionResult, PromptErrorResult, PromptParams,
+    PromptResult, ProviderEntry, ReadyParams, ReasoningDeltaParams, ResumeSessionParams,
+    ResumeSessionResult, ServerFeatures, ServerLimits, SessionEntry, SetModelParams,
+    SetModelResult, StateChangeParams, SwitchBranchParams, SwitchBranchResult, ToolCallParams,
+    ToolDeniedParams, ToolEntry, ToolResultParams, UsageContextWire, UsageDeltaWire, UsageParams,
+    notification,
 };
 use rho_protocol::{ReadResult, StdioTransport, Transport};
 use serde_json::{Value, json};
@@ -610,6 +611,7 @@ async fn demux_request(
 // ── Request dispatch ─────────────────────────────────────────────────────────
 
 /// Dispatch a validated JSON-RPC request to its handler.
+#[allow(clippy::too_many_lines, reason = "dispatch table; one arm per method")]
 async fn dispatch_request(
     app: &mut App,
     method: &str,
@@ -659,6 +661,7 @@ async fn dispatch_request(
                 .await;
             }
         },
+        "exportSession" => handle_export_session(app, id, &*transport).await,
         "importSession" => match serde_json::from_value::<ImportSessionParams>(params) {
             Ok(p) if !p.jsonl.is_empty() => handle_import_session(app, p, id, &*transport).await,
             _ => {
@@ -820,9 +823,11 @@ async fn handle_get_state(app: &App, id: &Value, transport: &dyn Transport) {
                 message_count: app.agent.session().context_stats().message_count as u64,
                 features: Some(ServerFeatures {
                     session_transfer: true,
+                    session_export: true,
                 }),
                 limits: Some(ServerLimits {
                     max_import_bytes: rho_core::session::transfer::MAX_IMPORT_BYTES as u64,
+                    max_export_bytes: rho_core::session::transfer::MAX_EXPORT_BYTES as u64,
                 }),
             },
         ),
@@ -1286,6 +1291,48 @@ async fn handle_resume_session(
 /// and returned, and the frontend offers `resumeSession` on it. No prompt
 /// runs, no tool is called, no provider is contacted.
 ///
+/// `exportSession`: the active session as its native JSONL. No params: the
+/// active session is the one to export, and the frontend owns where the
+/// text goes. A turn queued ahead of this has already run (the worker is
+/// serial), so the session is idle here by construction.
+async fn handle_export_session(app: &mut App, id: &Value, transport: &dyn Transport) {
+    let session_id = app.agent.session().header().id.to_string();
+    match rho_core::session::transfer::export_session(app.agent.session_mut()) {
+        Ok(jsonl) => {
+            let entry_count = jsonl
+                .lines()
+                .filter(|l| l.contains("\"type\":\"Entry\""))
+                .count() as u64;
+            info!(
+                session_id = %session_id,
+                bytes = jsonl.len(),
+                entries = entry_count,
+                "session exported via RPC"
+            );
+            send(
+                transport,
+                &success_response(
+                    id,
+                    ExportSessionResult {
+                        session_id,
+                        jsonl,
+                        entry_count,
+                    },
+                ),
+            )
+            .await;
+        }
+        Err(e) => {
+            warn!(error = %e, "exportSession refused");
+            let code = match &e {
+                rho_core::session::transfer::ExportError::Read(_) => INTERNAL_ERROR,
+                _ => INVALID_PARAMS,
+            };
+            send(transport, &error_response(id, code, &e.to_string())).await;
+        }
+    }
+}
+
 /// This runs on the main task, which processes work serially, so an import
 /// never interleaves with a turn. A request that arrives mid-turn waits
 /// for it — the frontend is expected to disable the action while busy
@@ -4014,6 +4061,179 @@ mod tests {
         );
         *app.agent.session_mut() = session;
         app
+    }
+
+    /// An app whose persisted session has a trunk and a named detour, so
+    /// an export has every branch to carry.
+    fn branched_app(home: &std::path::Path, cwd: &std::path::Path) -> App {
+        let mut app = persisted_app(home, cwd);
+        let session = app.agent.session_mut();
+        session.append_user_message("question from A");
+        let fork_at = session.append_user_message("before the fork");
+        let mut forked = session.fork().unwrap();
+        forked.branch_to(&fork_at).unwrap();
+        forked.append_user_message("on the detour");
+        forked
+            .name_cursor(&forked.cursor_id().to_string(), "detour")
+            .unwrap();
+        session.append_user_message("on the trunk");
+        app
+    }
+
+    #[tokio::test]
+    async fn export_session_returns_the_whole_file_over_stdio() {
+        with_temp_home(|home| {
+            Box::pin(async move {
+                let cwd = home.join("project-a");
+                std::fs::create_dir_all(&cwd).unwrap();
+                let app = branched_app(home, &cwd);
+                let path = app.agent.session().save_path().unwrap();
+                let header_id = app.agent.session().header().id.to_string();
+                let events = rpc_run_app(
+                    app,
+                    &[r#"{"jsonrpc":"2.0","method":"exportSession","id":1}"#],
+                )
+                .await;
+                let resps = responses(&events);
+                assert_eq!(resps[0]["error"], Value::Null, "no error: {}", resps[0]);
+                let result = &resps[0]["result"];
+                let jsonl = result["jsonl"].as_str().expect("jsonl");
+                assert_eq!(result["sessionId"], header_id, "{result}");
+                assert_eq!(
+                    result["entryCount"], 5,
+                    "every Entry, both branches: {}",
+                    result["entryCount"]
+                );
+                // The export is the file as it stood when taken. The run
+                // loop's shutdown (`close` on transport EOF) appends a
+                // SessionEnded entry and a cursor after it, so the file on
+                // disk is the export plus exactly that - never less.
+                let on_disk = std::fs::read_to_string(&path).unwrap();
+                assert!(
+                    on_disk.starts_with(jsonl),
+                    "the export is the file as it stood: {}",
+                    &on_disk[jsonl.len().min(on_disk.len())..]
+                );
+                let after: Vec<&str> = on_disk[jsonl.len()..].lines().collect();
+                assert!(
+                    after
+                        .iter()
+                        .all(|l| l.contains("SessionEnded") || l.contains("\"Cursor\"")),
+                    "only the shutdown's records follow: {after:?}"
+                );
+                assert!(jsonl.contains("on the trunk"), "{jsonl}");
+                assert!(jsonl.contains("on the detour"), "{jsonl}");
+                assert!(jsonl.contains("\"detour\""), "{jsonl}");
+            })
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn an_export_imported_elsewhere_reproduces_the_tree() {
+        with_temp_home(|home| {
+            Box::pin(async move {
+                let cwd_a = home.join("project-a");
+                std::fs::create_dir_all(&cwd_a).unwrap();
+                let app = branched_app(home, &cwd_a);
+                let events = rpc_run_app(
+                    app,
+                    &[
+                        r#"{"jsonrpc":"2.0","method":"exportSession","id":1}"#,
+                        r#"{"jsonrpc":"2.0","method":"newSession","id":2}"#,
+                    ],
+                )
+                .await;
+                let resps = responses(&events);
+                let jsonl = resps[0]["result"]["jsonl"].as_str().unwrap().to_owned();
+                let original_id = resps[0]["result"]["sessionId"].as_str().unwrap().to_owned();
+
+                let cwd_b = home.join("project-b");
+                std::fs::create_dir_all(&cwd_b).unwrap();
+                let events = rpc_run_app(
+                    persisted_app(home, &cwd_b),
+                    &[
+                        &import_line(3, &jsonl),
+                        r#"{"jsonrpc":"2.0","method":"listBranches","id":4}"#,
+                    ],
+                )
+                .await;
+                let resps = responses(&events);
+                assert_eq!(
+                    resps[0]["error"],
+                    Value::Null,
+                    "import of the export: {}",
+                    resps[0]
+                );
+                let copy_id = resps[0]["result"]["sessionId"].as_str().unwrap();
+                assert_ne!(copy_id, original_id, "a copy, not the same session");
+                let copy_path = resps[0]["result"]["path"].as_str().unwrap();
+                let copy = Session::open(std::path::Path::new(copy_path)).unwrap();
+                let names: Vec<String> = copy
+                    .cursors()
+                    .into_iter()
+                    .map(|c| c.name.unwrap_or_default())
+                    .collect();
+                assert!(
+                    names.iter().any(|n| n == "detour"),
+                    "the branch and its name survive the round trip: {names:?}"
+                );
+                let text = std::fs::read_to_string(copy_path).unwrap();
+                assert!(text.contains("on the detour"), "{text}");
+                assert!(text.contains("on the trunk"), "{text}");
+            })
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn export_session_refuses_an_ephemeral_session() {
+        let app = test_app(MockChatClient::new(vec![]), echo_registry());
+        assert!(
+            app.agent.session().save_path().is_none(),
+            "precondition: test_app is ephemeral"
+        );
+        let events = rpc_run_app(
+            app,
+            &[r#"{"jsonrpc":"2.0","method":"exportSession","id":1}"#],
+        )
+        .await;
+        let resps = responses(&events);
+        assert_ne!(resps[0]["error"], Value::Null, "refused: {}", resps[0]);
+        let message = resps[0]["error"]["message"].as_str().unwrap();
+        assert!(message.contains("ephemeral"), "{message}");
+        assert!(
+            !message.contains("sys"),
+            "no session content in the error: {message}"
+        );
+    }
+
+    #[tokio::test]
+    async fn get_state_advertises_session_export() {
+        with_temp_home(|home| {
+            Box::pin(async move {
+                let cwd = home.join("project-a");
+                std::fs::create_dir_all(&cwd).unwrap();
+                let events = rpc_run_app(
+                    persisted_app(home, &cwd),
+                    &[r#"{"jsonrpc":"2.0","method":"getState","id":1}"#],
+                )
+                .await;
+                let resps = responses(&events);
+                assert_eq!(
+                    resps[0]["result"]["features"]["sessionExport"], true,
+                    "{}",
+                    resps[0]
+                );
+                assert_eq!(
+                    resps[0]["result"]["limits"]["maxExportBytes"],
+                    rho_core::session::transfer::MAX_EXPORT_BYTES as u64,
+                    "{}",
+                    resps[0]
+                );
+            })
+        })
+        .await;
     }
 
     #[tokio::test]

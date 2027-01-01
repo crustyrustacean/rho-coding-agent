@@ -187,12 +187,35 @@ fn result_spec<T: JsonSchema>() -> Value {
 /// # Panics
 ///
 /// Never; the closures only serialize schema objects.
+#[must_use]
+pub fn methods() -> Vec<Value> {
+    specs()
+        .into_iter()
+        .map(|m| {
+            let mut v = serde_json::json!({
+                "name": m.name,
+                "description": m.description,
+                "result": (m.result)(),
+            });
+            if let Some(params) = m.params {
+                v["params"] = params();
+            } else {
+                v["params"] = Value::Array(vec![]);
+            }
+            v
+        })
+        .collect()
+}
+
+/// The registry: every method this server dispatches, once. Both the
+/// OpenRPC document and `method_names` read it, so the schema-consistency
+/// test's "dispatch table has methods the registry lacks" can only fire
+/// when a method is genuinely missing from the dispatcher's match arms.
 #[allow(
     clippy::too_many_lines,
     reason = "registry table; one entry per method"
 )]
-#[must_use]
-pub fn methods() -> Vec<Value> {
+fn specs() -> Vec<MethodSpec> {
     let specs: Vec<MethodSpec> = vec![
         MethodSpec {
             name: "prompt",
@@ -285,6 +308,12 @@ pub fn methods() -> Vec<Value> {
             result: result_spec::<ImportSessionResult>,
         },
         MethodSpec {
+            name: "exportSession",
+            description: "Export the active session as its native JSONL: every record in order, every branch, resolutions, cursors and usage - not the active context. Idle only (a turn queued ahead of it runs first). Refused for an ephemeral session, a torn file or a file past `limits.maxExportBytes`. Advertised as `features.sessionExport` in `getState`.",
+            params: None,
+            result: result_spec::<ExportSessionResult>,
+        },
+        MethodSpec {
             name: "listTools",
             description: "List registered tools with their schemas and risk levels.",
             params: None,
@@ -321,23 +350,7 @@ pub fn methods() -> Vec<Value> {
             result: result_spec::<EmptyResult>,
         },
     ];
-
     specs
-        .into_iter()
-        .map(|m| {
-            let mut v = serde_json::json!({
-                "name": m.name,
-                "description": m.description,
-                "result": (m.result)(),
-            });
-            if let Some(params) = m.params {
-                v["params"] = params();
-            } else {
-                v["params"] = Value::Array(vec![]);
-            }
-            v
-        })
-        .collect()
 }
 
 /// Every notification rho emits, in registry order.
@@ -442,29 +455,7 @@ pub fn openrpc() -> Value {
 /// test and by xtask.
 #[must_use]
 pub fn method_names() -> Vec<&'static str> {
-    vec![
-        "prompt",
-        "abort",
-        "clear",
-        "newSession",
-        "compact",
-        "getState",
-        "getMessages",
-        "getHistory",
-        "setModel",
-        "listModels",
-        "listProviders",
-        "getSessionStats",
-        "listSessions",
-        "resumeSession",
-        "importSession",
-        "listTools",
-        "fork",
-        "listBranches",
-        "switchBranch",
-        "nameBranch",
-        "approvalResponse",
-    ]
+    specs().into_iter().map(|m| m.name).collect()
 }
 
 /// The notification names in registry order.
