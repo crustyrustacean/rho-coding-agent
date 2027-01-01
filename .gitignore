@@ -10,3 +10,7 @@ bench-results/
 # Landing site (rho-code.dev) — built output and wrangler local state
 /rho-code-dev/dist/
 /rho-code-dev/.wrangler/
+
+# Python bytecode (research fixtures)
+__pycache__/
+*.pyc
