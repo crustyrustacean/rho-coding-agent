@@ -148,6 +148,10 @@ pub struct GetStateResult {
     /// mid-flight.
     #[serde(default)]
     pub message_count: u64,
+    /// The active session's id, as the session file's name and `exportSession`
+    /// carry it. Additive, so a client can suggest a file name for an export.
+    #[serde(default)]
+    pub session_id: String,
     /// Optional capabilities this server has, so a frontend can offer an
     /// action only when the server can do it. A server that predates a
     /// feature omits it, which reads as "unavailable" — never assume.

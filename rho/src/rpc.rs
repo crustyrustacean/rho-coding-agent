@@ -821,6 +821,7 @@ async fn handle_get_state(app: &App, id: &Value, transport: &dyn Transport) {
                     .to_string_lossy()
                     .into_owned(),
                 message_count: app.agent.session().context_stats().message_count as u64,
+                session_id: app.agent.session().header().id.to_string(),
                 features: Some(ServerFeatures {
                     session_transfer: true,
                     session_export: true,
@@ -4230,6 +4231,14 @@ mod tests {
                     rho_core::session::transfer::MAX_EXPORT_BYTES as u64,
                     "{}",
                     resps[0]
+                );
+                assert!(
+                    !resps[0]["result"]["sessionId"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .is_empty(),
+                    "the active session's id, for the export's file name: {}",
+                    resps[0]["result"]["sessionId"]
                 );
             })
         })
