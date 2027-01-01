@@ -84,13 +84,14 @@ use rho_core::{
 };
 use rho_protocol::{
     AgentErrorParams, AgentStartParams, ApprovalRequestParams, BranchEntry, EmptyResult,
-    ForkResult, GetHistoryResult, GetMessagesResult, GetStateResult, ListBranchesResult,
-    ListModelsResult, ListProvidersResult, ListSessionsResult, ListToolsResult, MessageDeltaParams,
-    ModelEntry, NameBranchParams, NameBranchResult, NewSessionResult, PromptErrorResult,
-    PromptParams, PromptResult, ProviderEntry, ReadyParams, ReasoningDeltaParams,
-    ResumeSessionParams, ResumeSessionResult, SessionEntry, SetModelParams, SetModelResult,
-    StateChangeParams, SwitchBranchParams, SwitchBranchResult, ToolCallParams, ToolDeniedParams,
-    ToolEntry, ToolResultParams, UsageContextWire, UsageDeltaWire, UsageParams, notification,
+    ForkResult, GetHistoryResult, GetMessagesResult, GetStateResult, ImportSessionParams,
+    ImportSessionResult, ListBranchesResult, ListModelsResult, ListProvidersResult,
+    ListSessionsResult, ListToolsResult, MessageDeltaParams, ModelEntry, NameBranchParams,
+    NameBranchResult, NewSessionResult, PromptErrorResult, PromptParams, PromptResult,
+    ProviderEntry, ReadyParams, ReasoningDeltaParams, ResumeSessionParams, ResumeSessionResult,
+    ServerFeatures, ServerLimits, SessionEntry, SetModelParams, SetModelResult, StateChangeParams,
+    SwitchBranchParams, SwitchBranchResult, ToolCallParams, ToolDeniedParams, ToolEntry,
+    ToolResultParams, UsageContextWire, UsageDeltaWire, UsageParams, notification,
 };
 use rho_protocol::{ReadResult, StdioTransport, Transport};
 use serde_json::{Value, json};
@@ -658,6 +659,20 @@ async fn dispatch_request(
                 .await;
             }
         },
+        "importSession" => match serde_json::from_value::<ImportSessionParams>(params) {
+            Ok(p) if !p.jsonl.is_empty() => handle_import_session(app, p, id, &*transport).await,
+            _ => {
+                send(
+                    &*transport,
+                    &error_response(
+                        id,
+                        INVALID_PARAMS,
+                        "importSession requires a non-empty 'jsonl' param",
+                    ),
+                )
+                .await;
+            }
+        },
         "listTools" => handle_list_tools(app, id, &*transport).await,
         "fork" => handle_fork(app, id, &*transport).await,
         "listBranches" => handle_list_branches(app, id, &*transport).await,
@@ -803,6 +818,12 @@ async fn handle_get_state(app: &App, id: &Value, transport: &dyn Transport) {
                     .to_string_lossy()
                     .into_owned(),
                 message_count: app.agent.session().context_stats().message_count as u64,
+                features: Some(ServerFeatures {
+                    session_transfer: true,
+                }),
+                limits: Some(ServerLimits {
+                    max_import_bytes: rho_core::session::transfer::MAX_IMPORT_BYTES as u64,
+                }),
             },
         ),
     )
@@ -1257,6 +1278,66 @@ async fn handle_resume_session(
             .await;
         }
     }
+}
+
+/// Import a JSONL archive as a new local copy for this project.
+///
+/// The active session is not touched: the copy is published to the store
+/// and returned, and the frontend offers `resumeSession` on it. No prompt
+/// runs, no tool is called, no provider is contacted.
+///
+/// This runs on the main task, which processes work serially, so an import
+/// never interleaves with a turn. A request that arrives mid-turn waits
+/// for it — the frontend is expected to disable the action while busy
+/// rather than rely on the queue.
+async fn handle_import_session(
+    app: &App,
+    params: ImportSessionParams,
+    id: &Value,
+    transport: &dyn Transport,
+) {
+    let cwd = app.agent.session().header().cwd.clone();
+    let imported = match rho_core::session::transfer::import_session(
+        &params.jsonl,
+        &cwd,
+        &rho_core::session::persist::sessions_root_dir(),
+    ) {
+        Ok(imported) => imported,
+        Err(e) => {
+            // Validation refusals are the client's to fix; a store failure
+            // is ours. Neither message carries archive content.
+            let (code, what) = match &e {
+                rho_core::session::transfer::ImportError::Store(_) => {
+                    (INTERNAL_ERROR, "could not save")
+                }
+                _ => (INVALID_PARAMS, "invalid session archive"),
+            };
+            warn!(error = %e, "importSession refused");
+            send(
+                transport,
+                &error_response(id, code, &format!("{what}: {e}")),
+            )
+            .await;
+            return;
+        }
+    };
+    info!(
+        session_id = %imported.session_id,
+        entries = imported.entry_count,
+        "session imported via RPC"
+    );
+    send(
+        transport,
+        &success_response(
+            id,
+            ImportSessionResult {
+                session_id: imported.session_id,
+                path: imported.path,
+                entry_count: imported.entry_count,
+            },
+        ),
+    )
+    .await;
 }
 
 /// List all registered tools with their names, descriptions, risk levels,
@@ -2611,32 +2692,36 @@ mod tests {
 
     #[tokio::test]
     async fn resume_session_valid_file_returns_session_info() {
-        // Create a real persisted session, then resume it via RPC.
-        let dir = std::env::temp_dir().join(format!("rho_test_resume_{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        // Create a real persisted session, then resume it via RPC. Under a
+        // temp HOME: `Session::new` saves under `<HOME>/.rho/sessions`,
+        // and the import tests move HOME — a test reading the real one
+        // here would look for its file where it no longer is.
+        with_temp_home(|home| {
+            Box::pin(async move {
+                let dir = home.join("rho_test_resume");
+                std::fs::create_dir_all(&dir).unwrap();
+                let mut session = Session::new("test-model", Some("system prompt"), vec![], &dir);
+                session.flush().unwrap();
+                let save_path = session.save_path().unwrap();
+                let path_str = save_path.display().to_string().replace(std::path::MAIN_SEPARATOR, "/");
 
-        // Create a session that writes to disk. Use Session::new with a
-        // known cwd so the save path lands in our temp dir.
-        let mut session = Session::new("test-model", Some("system prompt"), vec![], &dir);
-        session.flush().unwrap();
-        let save_path = session.save_path().unwrap();
+                let events = rpc_run(
+                    MockChatClient::new(vec![]),
+                    echo_registry(),
+                    &[&format!(
+                        r#"{{"jsonrpc":"2.0","method":"resumeSession","params":{{"path":"{path_str}"}},"id":1}}"#,
+                    )],
+                )
+                .await;
 
-        let path_str = save_path.display().to_string().replace('\\', "/");
-
-        let events = rpc_run(
-            MockChatClient::new(vec![]),
-            echo_registry(),
-            &[&format!(
-                r#"{{"jsonrpc":"2.0","method":"resumeSession","params":{{"path":"{path_str}"}},"id":1}}"#,
-            )],
-        )
+                let resp = &responses(&events)[0];
+                assert_eq!(resp["error"], Value::Null, "no error: {resp}");
+                assert_eq!(resp["result"]["entryCount"], 1); // system prompt entry
+                assert_eq!(resp["result"]["model"], "test-model");
+                assert!(resp["result"]["path"].as_str().unwrap().contains(".jsonl"));
+            })
+        })
         .await;
-
-        let resp = &responses(&events)[0];
-        assert_eq!(resp["error"], Value::Null, "no error: {resp}");
-        assert_eq!(resp["result"]["entryCount"], 1); // system prompt entry
-        assert_eq!(resp["result"]["model"], "test-model");
-        assert!(resp["result"]["path"].as_str().unwrap().contains(".jsonl"));
     }
 
     #[test]
@@ -3863,5 +3948,276 @@ mod tests {
         )
         .await;
         assert_eq!(responses(&events)[0]["error"]["code"], INVALID_PARAMS);
+    }
+
+    // ═══════════════════════════════════════════════════════════════════════
+    // 13. importSession
+    // ═══════════════════════════════════════════════════════════════════════
+
+    /// A persisted archive from "another project", built with the native
+    /// writer: a system root, a user message and a reply.
+    fn foreign_archive(home: &std::path::Path) -> String {
+        let path = home.join("foreign.jsonl");
+        let header = json!({
+            "type": "Header", "version": rho_core::session::persist::SESSION_FORMAT_VERSION,
+            "id": "feedface", "cwd": "/elsewhere/project-a", "created_at_secs": 1, "parent_session": null
+        });
+        std::fs::write(
+            &path,
+            format!(
+                "{header}
+"
+            ),
+        )
+        .unwrap();
+        let mut session = Session::open(&path).unwrap();
+        session.append_user_message("from project A");
+        session.flush().unwrap();
+        drop(session);
+        std::fs::read_to_string(&path).unwrap()
+    }
+
+    /// An `importSession` request carrying `jsonl`, as a wire line.
+    fn import_line(id: u64, jsonl: &str) -> String {
+        json!({"jsonrpc": "2.0", "id": id, "method": "importSession", "params": {"jsonl": jsonl}})
+            .to_string()
+    }
+
+    /// Point `$HOME` at a temp dir so the import lands in a store the test
+    /// can inspect, never in the real one. Takes the future to run under it,
+    /// because the env var is process-wide and restored only after the
+    /// future completes.
+    async fn with_temp_home<T>(
+        f: impl FnOnce(&std::path::Path) -> std::pin::Pin<Box<dyn std::future::Future<Output = T> + '_>>,
+    ) -> T {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().to_path_buf();
+        temp_env::async_with_vars([("HOME", Some(home.clone()))], f(&home)).await
+    }
+
+    /// A `test_app` whose session is persisted under `home` for `cwd`, the
+    /// way a real run is: `listSessions` for that cwd finds the import.
+    fn persisted_app(home: &std::path::Path, cwd: &std::path::Path) -> App {
+        let mut app = test_app(MockChatClient::new(vec![]), echo_registry());
+        let mut session = Session::new("test-model", Some("sys"), vec![], cwd);
+        session.flush().unwrap();
+        assert_eq!(
+            session
+                .save_path()
+                .unwrap()
+                .parent()
+                .unwrap()
+                .parent()
+                .unwrap(),
+            home.join(".rho").join("sessions"),
+            "precondition: the session store is under the temp HOME"
+        );
+        *app.agent.session_mut() = session;
+        app
+    }
+
+    #[tokio::test]
+    async fn import_session_publishes_a_copy_the_session_list_can_see() {
+        with_temp_home(|home| {
+            Box::pin(async move {
+                let cwd = home.join("project-b");
+                std::fs::create_dir_all(&cwd).unwrap();
+                let archive = foreign_archive(home);
+                let events = rpc_run_app(
+                    persisted_app(home, &cwd),
+                    &[
+                        &import_line(1, &archive),
+                        r#"{"jsonrpc":"2.0","method":"listSessions","id":2}"#,
+                    ],
+                )
+                .await;
+                let resps = responses(&events);
+                let result = &resps[0]["result"];
+                assert_eq!(resps[0]["error"], Value::Null, "no error: {}", resps[0]);
+                let id = result["sessionId"].as_str().unwrap();
+                assert_ne!(id, "feedface", "a copy gets its own id");
+                let path = result["path"].as_str().unwrap();
+                assert!(
+                    std::path::Path::new(path).is_file(),
+                    "published before success returns"
+                );
+                assert_eq!(
+                    result["entryCount"], 1,
+                    "the one user message the archive carries"
+                );
+                let listed: Vec<&str> = resps[1]["result"]["sessions"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|s| s["path"].as_str().unwrap())
+                    .collect();
+                assert!(
+                    listed.contains(&path),
+                    "the import is in listSessions for the current project: {listed:?}"
+                );
+                let reopened = Session::open(std::path::Path::new(path)).unwrap();
+                assert_eq!(reopened.header().cwd, cwd, "bound to the importing project");
+                assert_eq!(
+                    std::fs::read_to_string(home.join("foreign.jsonl")).unwrap(),
+                    archive,
+                    "the source is untouched"
+                );
+            })
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn import_session_leaves_the_active_session_alone() {
+        with_temp_home(|home| {
+            Box::pin(async move {
+                let cwd = home.join("project-b");
+                std::fs::create_dir_all(&cwd).unwrap();
+                let archive = foreign_archive(home);
+                let events = rpc_run_app(
+                    persisted_app(home, &cwd),
+                    &[
+                        &import_line(1, &archive),
+                        r#"{"jsonrpc":"2.0","method":"getHistory","id":2}"#,
+                    ],
+                )
+                .await;
+                let resps = responses(&events);
+                assert!(resps[0]["result"].is_object(), "{}", resps[0]);
+                let history = resps[1]["result"]["entries"].as_array().unwrap();
+                assert!(
+                    !history.iter().any(|m| m["content"]
+                        .as_str()
+                        .unwrap_or("")
+                        .contains("from project A")),
+                    "importing does not resume: the imported history is not the active conversation"
+                );
+            })
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn import_session_rejects_a_corrupt_archive_by_record() {
+        with_temp_home(|home| {
+            Box::pin(async move {
+                let cwd = home.join("project-b");
+                std::fs::create_dir_all(&cwd).unwrap();
+                let archive = foreign_archive(home);
+                let torn = format!("{archive}{{\"type\":\"Cursor\",\"id\":\"x\",\"leaf\"");
+                let events =
+                    rpc_run_app(persisted_app(home, &cwd), &[&import_line(1, &torn)]).await;
+                let resp = &responses(&events)[0];
+                assert_eq!(resp["error"]["code"], INVALID_PARAMS);
+                let message = resp["error"]["message"].as_str().unwrap();
+                assert!(message.contains("record"), "names the record: {message}");
+                assert!(
+                    !message.contains("project A"),
+                    "never echoes archive content: {message}"
+                );
+                let store = home
+                    .join(".rho")
+                    .join("sessions")
+                    .join(rho_core::session::persist::project_hash(&cwd));
+                let published = std::fs::read_dir(&store).unwrap().count();
+                assert_eq!(published, 1, "only the test's own session is in the store");
+            })
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn import_session_requires_a_jsonl_param() {
+        let events = rpc_run(
+            MockChatClient::new(vec![]),
+            echo_registry(),
+            &[r#"{"jsonrpc":"2.0","method":"importSession","id":1}"#],
+        )
+        .await;
+        assert_eq!(responses(&events)[0]["error"]["code"], INVALID_PARAMS);
+    }
+
+    #[tokio::test]
+    async fn get_state_advertises_session_import_and_its_limit() {
+        let events = rpc_run(
+            MockChatClient::new(vec![]),
+            echo_registry(),
+            &[
+                r#"{"jsonrpc":"2.0","method":"getState","id":1}"#,
+                r#"{"jsonrpc":"2.0","method":"ready","id":2}"#,
+            ],
+        )
+        .await;
+        let state = &responses(&events)[0]["result"];
+        assert_eq!(
+            state["features"]["sessionTransfer"], true,
+            "a frontend discovers the method before offering it"
+        );
+        assert_eq!(
+            state["limits"]["maxImportBytes"],
+            rho_core::session::transfer::MAX_IMPORT_BYTES
+        );
+    }
+
+    #[tokio::test]
+    async fn an_archive_past_the_limit_is_refused_by_name_and_the_stream_continues() {
+        // Twice the archive limit is under the transport's frame bound, so
+        // it reaches the handler, which names the limit it broke.
+        let big = "x".repeat(rho_core::session::transfer::MAX_IMPORT_BYTES * 2);
+        let oversized = json!({
+            "jsonrpc": "2.0", "id": 1, "method": "importSession", "params": {"jsonl": big}
+        })
+        .to_string();
+        let events = rpc_run(
+            MockChatClient::new(vec![]),
+            echo_registry(),
+            &[
+                &oversized,
+                r#"{"jsonrpc":"2.0","method":"getState","id":2}"#,
+            ],
+        )
+        .await;
+        let resps = responses(&events);
+        assert_eq!(resps[0]["error"]["code"], INVALID_PARAMS);
+        let message = resps[0]["error"]["message"].as_str().unwrap();
+        assert!(message.contains("16777216"), "names the limit: {message}");
+        assert_eq!(
+            resps[1]["result"]["model"], "test-model",
+            "and the next request is served"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_frame_past_the_transport_bound_is_refused_and_the_stream_stays_in_sync() {
+        // Past the transport's own bound the frame is never buffered whole:
+        // the reader refuses it, answers with a parse error, and the NEXT
+        // request on the same stream is served.
+        // The bound is a u64 for `take`; on every target this runs on it
+        // fits a usize, and the cast is the point of the test.
+        #[allow(clippy::cast_possible_truncation)]
+        let big = "x".repeat(rho_protocol::MAX_FRAME_BYTES as usize + 16);
+        let oversized = json!({
+            "jsonrpc": "2.0", "id": 1, "method": "importSession", "params": {"jsonl": big}
+        })
+        .to_string();
+        let events = rpc_run(
+            MockChatClient::new(vec![]),
+            echo_registry(),
+            &[
+                &oversized,
+                r#"{"jsonrpc":"2.0","method":"getState","id":2}"#,
+            ],
+        )
+        .await;
+        let resps = responses(&events);
+        assert_eq!(
+            resps[0]["error"]["code"], PARSE_ERROR,
+            "the oversized frame is refused: {}",
+            resps[0]
+        );
+        assert_eq!(
+            resps[1]["result"]["model"], "test-model",
+            "and the next request is served"
+        );
     }
 }

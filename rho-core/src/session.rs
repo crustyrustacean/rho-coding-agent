@@ -109,7 +109,6 @@ pub use log::SessionLog;
 pub use persist::PersistState;
 pub use persist::{SessionMetadata, find_latest_session, list_sessions};
 pub use persist::{default_save_path, open_session, project_hash};
-pub use transfer::{ImportError, import_session};
 pub use tree::PathEntry;
 
 use crate::context::{ContextManager, TokenBudget};

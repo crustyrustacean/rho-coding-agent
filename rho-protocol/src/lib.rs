@@ -32,5 +32,5 @@ pub mod transport;
 pub mod types;
 
 pub use client::{ClientEvent, RhoClient, StdioChild};
-pub use transport::{ReadResult, StdioTransport, Transport};
+pub use transport::{MAX_FRAME_BYTES, ReadResult, StdioTransport, Transport};
 pub use types::*;

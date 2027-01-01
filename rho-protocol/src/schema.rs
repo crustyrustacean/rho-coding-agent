@@ -279,6 +279,12 @@ pub fn methods() -> Vec<Value> {
             result: result_spec::<ResumeSessionResult>,
         },
         MethodSpec {
+            name: "importSession",
+            description: "Import a JSONL session archive as a NEW local copy for this project, with a fresh session id. The active session is not changed; resume the returned path to open the copy. Advertised as `features.sessionTransfer` in `getState`.",
+            params: Some(params_spec::<ImportSessionParams>),
+            result: result_spec::<ImportSessionResult>,
+        },
+        MethodSpec {
             name: "listTools",
             description: "List registered tools with their schemas and risk levels.",
             params: None,
@@ -451,6 +457,7 @@ pub fn method_names() -> Vec<&'static str> {
         "getSessionStats",
         "listSessions",
         "resumeSession",
+        "importSession",
         "listTools",
         "fork",
         "listBranches",

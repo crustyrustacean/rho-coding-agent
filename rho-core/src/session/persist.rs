@@ -302,6 +302,16 @@ pub fn default_save_path(cwd: &Path, session_id: &str, created_at_secs: u64) -> 
     session_dir_for(&dirs_home(), cwd).join(filename)
 }
 
+/// The sessions root this process uses: `<home>/.rho/sessions`, for `home`
+/// as [`list_sessions`] resolves it.
+///
+/// Public so a caller that writes INTO the store (session import) computes
+/// the same root the reader does, instead of re-deriving it.
+#[must_use]
+pub fn sessions_root_dir() -> PathBuf {
+    sessions_root(&dirs_home())
+}
+
 /// Best-effort home directory resolution.
 fn dirs_home() -> PathBuf {
     std::env::var("HOME")

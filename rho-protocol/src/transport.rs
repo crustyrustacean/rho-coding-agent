@@ -8,7 +8,7 @@
 use anyhow::Result;
 use async_trait::async_trait;
 use serde_json::Value;
-use std::io::{BufRead, Write};
+use std::io::{BufRead, Read, Write};
 use std::sync::{Arc, Mutex};
 
 // ── Read result ────────────────────────────────────────────────────────────────
@@ -46,6 +46,17 @@ pub trait Transport: Send + Sync {
 }
 
 // ── Stdio implementation ─────────────────────────────────────────────────────
+
+/// The byte a frame ends with. Spelled as a code so no layer eats it.
+const NEWLINE: u8 = 0x0a;
+
+/// Most bytes one inbound frame may occupy, newline included.
+///
+/// The largest legitimate frame is an `importSession` carrying the
+/// server's archive limit, JSON-escaped (roughly 2x for quote- and
+/// backslash-heavy content). A frame past this bound is refused before it
+/// is buffered whole, and the stream is resynchronised at its newline.
+pub const MAX_FRAME_BYTES: u64 = 64 * 1024 * 1024;
 
 /// Newline-delimited JSON transport over synchronous [`BufRead`] + [`Write`].
 ///
@@ -93,11 +104,32 @@ impl Transport for StdioTransport {
             let mut guard = reader
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let mut line = String::new();
-            let n = guard.read_line(&mut line).unwrap_or(0);
+            // Read at most one frame, bounded. `take` caps what is buffered
+            // at MAX_FRAME_BYTES + the newline; `read_until` stops early at
+            // the newline, so a normal frame costs exactly its own length.
+            let mut bytes = Vec::new();
+            let n = guard
+                .by_ref()
+                .take(MAX_FRAME_BYTES + 1)
+                .read_until(NEWLINE, &mut bytes)
+                .unwrap_or(0);
             if n == 0 {
                 return ReadResult::Eof;
             }
+            if bytes.last() != Some(&NEWLINE) && bytes.len() as u64 > MAX_FRAME_BYTES {
+                // No newline within the bound: the frame is oversized. Drain
+                // the rest of this line WITHOUT buffering it, so the next
+                // frame can be read from a known position.
+                let mut sink = Vec::new();
+                let _ = (&mut *guard).take(u64::MAX).read_until(NEWLINE, &mut sink);
+                drop(sink);
+                return ReadResult::ParseError(format!(
+                    "frame exceeds {MAX_FRAME_BYTES} bytes; refused"
+                ));
+            }
+            let Ok(line) = String::from_utf8(bytes) else {
+                return ReadResult::ParseError("frame is not UTF-8".to_owned());
+            };
             match serde_json::from_str(line.trim()) {
                 Ok(value) => ReadResult::Message(value),
                 Err(e) => ReadResult::ParseError(e.to_string()),

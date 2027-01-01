@@ -56,6 +56,34 @@ pub struct ResumeSessionParams {
     pub path: String,
 }
 
+/// Params for the `importSession` method.
+///
+/// The whole archive travels as one string: the server owns parsing and the
+/// session store, the frontend owns the file. There is deliberately no path
+/// parameter — the server never opens a location the operator did not read
+/// for it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct ImportSessionParams {
+    /// The complete JSONL snapshot, UTF-8.
+    pub jsonl: String,
+}
+
+/// Result for `importSession`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct ImportSessionResult {
+    /// The copy's fresh session id — never the archived one.
+    pub session_id: String,
+    /// Path of the published copy, as `listSessions` reports it, so the
+    /// frontend can select exactly this session without guessing.
+    pub path: String,
+    /// `Entry` records in the copy.
+    pub entry_count: u64,
+}
+
 /// Params for the `approvalResponse` method.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -105,6 +133,36 @@ pub struct GetStateResult {
     /// mid-flight.
     #[serde(default)]
     pub message_count: u64,
+    /// Optional capabilities this server has, so a frontend can offer an
+    /// action only when the server can do it. A server that predates a
+    /// feature omits it, which reads as "unavailable" — never assume.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub features: Option<ServerFeatures>,
+    /// Effective limits, in the server's units, for the actions `features`
+    /// advertises. A frontend refuses locally what the server would refuse.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limits: Option<ServerLimits>,
+}
+
+/// What this server can do beyond the original method set.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct ServerFeatures {
+    /// `importSession` is available: a JSONL archive can be imported as a
+    /// new local copy. (`exportSession` and `previewTranscript` follow.)
+    #[serde(default)]
+    pub session_transfer: bool,
+}
+
+/// The limits a server enforces, for a frontend to check before sending.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct ServerLimits {
+    /// Largest `importSession.params.jsonl`, in bytes, the server accepts.
+    #[serde(default)]
+    pub max_import_bytes: u64,
 }
 
 /// Result for `setModel`.

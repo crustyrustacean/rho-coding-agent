@@ -408,7 +408,7 @@
   "info": {
     "description": "Headless coding agent — JSON-RPC 2.0 protocol over stdin/stdout. Diagnostic output goes to stderr.",
     "title": "rho",
-    "version": "0.95.0"
+    "version": "0.95.1"
   },
   "methods": [
     {
@@ -529,10 +529,58 @@
         "description": "Result for `getState`.",
         "name": "result",
         "schema": {
+          "$defs": {
+            "ServerFeatures": {
+              "description": "What this server can do beyond the original method set.",
+              "properties": {
+                "sessionTransfer": {
+                  "default": false,
+                  "description": "`importSession` is available: a JSONL archive can be imported as a\nnew local copy. (`exportSession` and `previewTranscript` follow.)",
+                  "type": "boolean"
+                }
+              },
+              "type": "object"
+            },
+            "ServerLimits": {
+              "description": "The limits a server enforces, for a frontend to check before sending.",
+              "properties": {
+                "maxImportBytes": {
+                  "default": 0,
+                  "description": "Largest `importSession.params.jsonl`, in bytes, the server accepts.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "type": "object"
+            }
+          },
           "$schema": "https://json-schema.org/draft/2020-12/schema",
           "properties": {
             "cwd": {
               "type": "string"
+            },
+            "features": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ServerFeatures"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional capabilities this server has, so a frontend can offer an\naction only when the server can do it. A server that predates a\nfeature omits it, which reads as \"unavailable\" — never assume."
+            },
+            "limits": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ServerLimits"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Effective limits, in the server's units, for the actions `features`\nadvertises. A frontend refuses locally what the server would refuse."
             },
             "messageCount": {
               "default": 0,
@@ -1108,6 +1156,50 @@
             "entryCount"
           ],
           "title": "ResumeSessionResult",
+          "type": "object"
+        }
+      }
+    },
+    {
+      "description": "Import a JSONL session archive as a NEW local copy for this project, with a fresh session id. The active session is not changed; resume the returned path to open the copy. Advertised as `features.sessionTransfer` in `getState`.",
+      "name": "importSession",
+      "params": [
+        {
+          "description": "The complete JSONL snapshot, UTF-8.",
+          "name": "jsonl",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "description": "Result for `importSession`.",
+        "name": "result",
+        "schema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "properties": {
+            "entryCount": {
+              "description": "`Entry` records in the copy.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "path": {
+              "description": "Path of the published copy, as `listSessions` reports it, so the\nfrontend can select exactly this session without guessing.",
+              "type": "string"
+            },
+            "sessionId": {
+              "description": "The copy's fresh session id — never the archived one.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "sessionId",
+            "path",
+            "entryCount"
+          ],
+          "title": "ImportSessionResult",
           "type": "object"
         }
       }
