@@ -371,8 +371,86 @@ fn publish(archive: &Archive) -> Result<(), ImportError> {
     Ok(())
 }
 
+// ── export ───────────────────────────────────────────────────────────────────
+
+/// Largest session [`export_session`] will read, in bytes. The same figure
+/// as [`MAX_IMPORT_BYTES`], so a session this build exported is one this
+/// build can import; an older client's frame limit is its own concern.
+pub const MAX_EXPORT_BYTES: usize = MAX_IMPORT_BYTES;
+
+/// Why an export was refused. No variant carries session content.
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum ExportError {
+    /// The session has no file: it was created in memory (`--ephemeral`).
+    #[error("this session is ephemeral: it has no file to export")]
+    Ephemeral,
+    /// The file is larger than [`MAX_EXPORT_BYTES`]. Nothing was read whole.
+    #[error("the session file is {actual} bytes; the limit is {limit}")]
+    TooLarge {
+        /// Size of the file on disk, in bytes.
+        actual: u64,
+        /// The limit that refused it, in bytes.
+        limit: usize,
+    },
+    /// A record does not parse: the file was cut mid-write. The record
+    /// number is 1-based over the file's lines, the header being 1.
+    #[error("the session file is torn: record {record} is not a complete record")]
+    Torn {
+        /// The 1-based line that does not parse.
+        record: u64,
+    },
+    /// The file could not be read. The session is unchanged.
+    #[error("could not read the session file: {0}")]
+    Read(String),
+}
+
+/// Flush `session` and return its file as the native JSONL archive: every
+/// record, in the order written, every branch.
+///
+/// This is the whole file, not the active context: trunk and detours,
+/// resolutions, cursors and usage travel as recorded, so an import of the
+/// result reproduces the tree. Nothing is regenerated from model context.
+/// The session's file is not modified beyond the flush it needed anyway.
+///
+/// # Errors
+///
+/// [`ExportError::Ephemeral`] for a session with no file; `TooLarge`
+/// before the file is read whole; `Torn` naming the record when one does
+/// not parse, so a crash mid-write is never exported as if it were whole.
+pub fn export_session(session: &mut super::Cursor) -> Result<String, ExportError> {
+    let Some(path) = session.save_path() else {
+        return Err(ExportError::Ephemeral);
+    };
+    // Nothing is buffered anywhere but the log: after this the file IS
+    // the session. A turn in flight cannot be mid-write here, because the
+    // RPC worker runs turns and commands one at a time.
+    session
+        .flush()
+        .map_err(|e| ExportError::Read(e.to_string()))?;
+    let size = std::fs::metadata(&path)
+        .map_err(|e| ExportError::Read(e.to_string()))?
+        .len();
+    if size > MAX_EXPORT_BYTES as u64 {
+        return Err(ExportError::TooLarge {
+            actual: size,
+            limit: MAX_EXPORT_BYTES,
+        });
+    }
+    let text = std::fs::read_to_string(&path).map_err(|e| ExportError::Read(e.to_string()))?;
+    // The archive must be whole: a half-written last line is a torn file,
+    // not a session. The parser is the strict one (tagged `type`), so an
+    // unknown record kind fails here too - it would fail on import anyway.
+    for (i, line) in text.lines().enumerate() {
+        serde_json::from_str::<JsonlLine>(line).map_err(|_| ExportError::Torn {
+            record: i as u64 + 1,
+        })?;
+    }
+    Ok(text)
+}
+
 #[cfg(test)]
 mod tests {
+    use super::super::Cursor;
     use super::*;
     use crate::message::{ChatMessage, ModelToolCall};
     use crate::newtypes::ToolCallId;
@@ -805,6 +883,182 @@ mod tests {
         assert!(
             !dir.path().join("store").exists(),
             "nothing is published on failure"
+        );
+    }
+
+    // ── export ────────────────────────────────────────────────────────────
+
+    /// A persisted session with a trunk, a named detour branch, a tool
+    /// pair, a resolution change and usage: the same shape as `archive`,
+    /// but the session is kept open so export can be pointed at it.
+    fn live_session(dir: &Path) -> Cursor {
+        let path = dir.join("live.jsonl");
+        let header = serde_json::json!({
+            "type": "Header", "version": SESSION_FORMAT_VERSION, "id": "liveface",
+            "cwd": "/project-a", "created_at_secs": 1_700_000_000, "parent_session": null
+        });
+        std::fs::write(
+            &path,
+            format!(
+                "{header}
+"
+            ),
+        )
+        .unwrap();
+        let mut session = open_session(&path).unwrap();
+        session.append_user_message("question from A");
+        let call = ChatMessage::Assistant {
+            content: vec![],
+            tool_calls: vec![ModelToolCall {
+                id: ToolCallId::new("call_1".to_owned()),
+                call_type: "function".into(),
+                function: crate::message::ToolCallFunction {
+                    name: "read_file".into(),
+                    arguments: "{}".into(),
+                },
+            }],
+            finish_reason: None,
+        };
+        let call_id = session.append_assistant_message(call);
+        let result = ChatMessage::Tool {
+            tool_call_id: ToolCallId::new("call_1".to_owned()),
+            content: vec![crate::message::ContentBlock::Text {
+                text: "file contents".into(),
+            }],
+        };
+        let result_id = session.append_assistant_message(result);
+        let mut forked = session.fork().unwrap();
+        forked.branch_to(&call_id).unwrap();
+        forked.append_user_message("a different direction");
+        forked
+            .name_cursor(&forked.cursor_id().to_string(), "detour")
+            .unwrap();
+        forked
+            .set_resolution(
+                &result_id,
+                crate::EntryResolution::Summarized {
+                    summary: "read a file".into(),
+                },
+            )
+            .unwrap();
+        forked.append_assistant_message(ChatMessage::assistant_text("answer on the detour"));
+        session.append_assistant_message(ChatMessage::assistant_text("answer on the trunk"));
+        session.accumulate_usage(&rho_ai::StreamUsage::new(100, 25).with_cost(0.25));
+        // Deliberately NOT flushed: export must flush before it reads.
+        session
+    }
+
+    #[test]
+    fn export_is_the_whole_file_every_branch_in_native_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut session = live_session(dir.path());
+        let jsonl = export_session(&mut session).unwrap();
+
+        // What the file holds after the export's own flush - the fixture
+        // never flushed, so this also proves export did.
+        let on_disk = std::fs::read_to_string(session.save_path().unwrap()).unwrap();
+        assert_eq!(jsonl, on_disk, "the export IS the file, after the flush");
+
+        let lines: Vec<&str> = jsonl.lines().collect();
+        let v: serde_json::Value = serde_json::from_str(lines[0]).unwrap();
+        assert_eq!(v["type"], "Header");
+        assert_eq!(v["id"], "liveface");
+        let entries = lines
+            .iter()
+            .filter(|l| l.contains("\"type\":\"Entry\""))
+            .count();
+        // Six messages (user, call, result on the shared path; one user and
+        // one answer on each of trunk and detour) plus the LeafMoved the
+        // branch wrote: tree records travel too, not only the active path.
+        assert_eq!(
+            entries, 7,
+            "every branch's entries, not the active path only: {jsonl}"
+        );
+        assert!(jsonl.contains("answer on the trunk"), "{jsonl}");
+        assert!(jsonl.contains("answer on the detour"), "{jsonl}");
+        assert!(
+            jsonl.contains("\"detour\""),
+            "the branch's name travels: {jsonl}"
+        );
+        assert!(
+            jsonl.contains("\"type\":\"Usage\""),
+            "usage history travels: {jsonl}"
+        );
+        assert!(
+            jsonl.contains("\"Summarized\""),
+            "the resolution change travels: {jsonl}"
+        );
+    }
+
+    #[test]
+    fn export_leaves_the_session_file_untouched() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut session = live_session(dir.path());
+        session.flush().unwrap();
+        let path = session.save_path().unwrap();
+        let before = std::fs::read(&path).unwrap();
+        let modified_before = std::fs::metadata(&path).unwrap().modified().unwrap();
+        let _ = export_session(&mut session).unwrap();
+        let after = std::fs::read(&path).unwrap();
+        assert_eq!(before, after, "byte for byte");
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().modified().unwrap(),
+            modified_before,
+            "an export of a flushed session writes nothing"
+        );
+    }
+
+    #[test]
+    fn export_refuses_an_ephemeral_session() {
+        let session = Cursor::in_memory("m", None, vec![], "/nowhere");
+        let err = export_session(&mut { session }).unwrap_err();
+        assert_eq!(err, ExportError::Ephemeral, "{err}");
+    }
+
+    #[test]
+    fn export_refuses_a_torn_last_record_by_its_number() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut session = live_session(dir.path());
+        session.flush().unwrap();
+        let path = session.save_path().unwrap();
+        // Simulate a crash mid-write: half a JSON line at the tail.
+        let mut text = std::fs::read_to_string(&path).unwrap();
+        let lines_before = text.lines().count();
+        text.push_str("{\"type\":\"Entry\",\"id\":\"abc");
+        std::fs::write(&path, &text).unwrap();
+        let err = export_session(&mut session).unwrap_err();
+        assert_eq!(
+            err,
+            ExportError::Torn {
+                record: lines_before as u64 + 1
+            },
+            "names the record: {err}"
+        );
+    }
+
+    #[test]
+    fn export_refuses_a_file_past_the_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut session = live_session(dir.path());
+        session.flush().unwrap();
+        let path = session.save_path().unwrap();
+        // Pad with valid (unknown-kind) lines the parser will refuse
+        // before the size check matters? No: pad past the limit with
+        // whitespace inside a valid record so the size check fires first.
+        let mut text = std::fs::read_to_string(&path).unwrap();
+        let pad = MAX_EXPORT_BYTES + 1 - text.len();
+        text.push_str(&" ".repeat(pad));
+        std::fs::write(&path, &text).unwrap();
+        let err = export_session(&mut session).unwrap_err();
+        assert!(
+            matches!(
+                err,
+                ExportError::TooLarge {
+                    limit: MAX_EXPORT_BYTES,
+                    ..
+                }
+            ),
+            "{err}"
         );
     }
 }
