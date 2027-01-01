@@ -72,16 +72,24 @@ Work order (.plans/jinn/README.md)          Status
 - Refused, unlike the crash-recovery reader which `warn!`s and skips: bad line, second header, empty id, repeated entry id, parent after child (also rules out cycles), any dangling reference, contradictory usage, over-limit, turn in flight.
 - Never: a provider call, a tool execution, a policy/model/permission inheritance, a write to the original, an effect beyond one new file. Twice → two copies.
 
-## One discrepancy to settle before 1b
+## The pending-tool question — settled, no import check
 
 `sessions.md` says: *"If a pending tool sequence cannot be resumed safely,
-reject continuation clearly."* The implementation has **no specific check**
-for a trailing tool call without a result. Such an archive **is importable**;
-on Resume the model sees an unanswered call and decides. Nothing re-executes,
-so it is safe — but it is not what the plan says. Either write the check
-(small: in `validate`, refuse a `ToolCall` entry that is the last entry on
-the active cursor with no matching `ToolResult`) or amend the plan. Decide
-before export, which will produce exactly such archives if A is mid-turn.
+reject continuation clearly."* Import does **not** refuse a trailing
+unanswered tool call, deliberately: the normal startup policy already
+handles it. `sanitize_tool_pairing` (`rho-core/src/agent.rs`) runs on every
+request and strips an assistant tool call with no matching `Tool` result
+before the context reaches the wire, so the model never sees the dangling
+call and nothing re-executes. Pinned for imports by
+`an_imported_unanswered_tool_call_is_stripped_on_resume_not_executed`
+(`transfer.rs`; red-first, sabotaged). A tool call is also not an entry of
+its own — it lives inside `ChatMessage::Assistant { tool_calls }` — so a
+per-cursor "tip" check would have been real work to add a second, stricter
+rule than the runtime's own.
+
+What this means for export: an export taken while a turn is running is
+refused (idle only), so a well-formed export never carries a dangling call;
+only a crashed or hand-made archive would, and import + resume handle it.
 
 ## Not tested — the honest list
 

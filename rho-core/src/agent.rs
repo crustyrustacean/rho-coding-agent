@@ -1733,7 +1733,7 @@ fn build_llm_request(session: &Cursor) -> rho_ai::LlmRequest {
 ///
 /// The session tree is **not** mutated — this runs per-request on the
 /// `path_messages()` snapshot, so no history is permanently lost.
-fn sanitize_tool_pairing(messages: &[ChatMessage]) -> Vec<ChatMessage> {
+pub(crate) fn sanitize_tool_pairing(messages: &[ChatMessage]) -> Vec<ChatMessage> {
     let mut out: Vec<ChatMessage> = Vec::with_capacity(messages.len());
     let mut idx = 0;
 

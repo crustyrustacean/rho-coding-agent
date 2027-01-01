@@ -547,6 +547,68 @@ mod tests {
         }
     }
 
+    /// The handoff asks that a pending tool sequence never be resumed
+    /// unsafely. Import does not refuse one: it is the normal startup
+    /// policy that handles it - `sanitize_tool_pairing` strips an
+    /// unanswered call from the context on every request. This pins that
+    /// the policy applies to an imported copy exactly as to a local one.
+    #[test]
+    fn an_imported_unanswered_tool_call_is_stripped_on_resume_not_executed() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_jsonl_on_disk_before, _lines) = archive(dir.path());
+        // Append an unanswered call at A's tip: the shape an export from a
+        // window that crashed mid-turn would have.
+        let source = dir.path().join("source.jsonl");
+        let mut session = open_session(&source).unwrap();
+        let dangling = ChatMessage::Assistant {
+            content: vec![],
+            tool_calls: vec![ModelToolCall {
+                id: ToolCallId::new("call_never_answered".to_owned()),
+                call_type: "function".into(),
+                function: crate::message::ToolCallFunction {
+                    name: "write_file".into(),
+                    arguments: r#"{"path":"x"}"#.into(),
+                },
+            }],
+            finish_reason: None,
+        };
+        session.append_assistant_message(dangling);
+        session.flush().unwrap();
+        let jsonl = std::fs::read_to_string(&source).unwrap();
+
+        let copied = import_session(
+            &jsonl,
+            &dir.path().join("project-b"),
+            &dir.path().join("store"),
+        )
+        .expect("an unanswered call is importable: nothing re-executes");
+
+        // What the model would see from the copy's active path.
+        let copy = open_session(Path::new(&copied.path)).unwrap();
+        let before: Vec<ChatMessage> = copy.path_messages();
+        assert!(
+            before
+                .iter()
+                .any(|m| matches!(m, ChatMessage::Assistant { tool_calls, .. }
+                if tool_calls.iter().any(|c| *c.id == *"call_never_answered"))),
+            "the record is in the copy, as recorded: {before:?}"
+        );
+        let after = crate::agent::sanitize_tool_pairing(&before);
+        assert!(
+            after
+                .iter()
+                .all(|m| !matches!(m, ChatMessage::Assistant { tool_calls, .. }
+                if tool_calls.iter().any(|c| *c.id == *"call_never_answered"))),
+            "the unanswered call is stripped before the wire: {after:?}"
+        );
+        // And nothing else was lost: the copy still carries A's question.
+        assert!(
+            after.iter().any(|m| matches!(m, ChatMessage::User { content, .. }
+                if content.iter().any(|b| matches!(b, crate::message::ContentBlock::Text { text } if text == "question from A")))),
+            "A's conversation survives the strip: {after:?}"
+        );
+    }
+
     #[test]
     fn import_twice_makes_two_distinct_copies() {
         let dir = tempfile::tempdir().unwrap();
