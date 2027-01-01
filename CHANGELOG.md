@@ -1,3 +1,48 @@
+## [0.95.2] - 2027-01-01
+
+### 🚀 Features
+
+- *(site)* Add Rho Engineering blog component and inaugural post
+- Let tools require confirmation regardless of automatic approval policy
+- Add opt-in MCP discovery and managed remote tool execution
+- Bound MCP responses and disable replay on session expiry
+- *(ai)* Identify rho to OpenRouter via HTTP-Referer and X-Title headers
+- *(site)* Replace placeholder favicon with the new app icon
+- *(site)* Unify landing headings, fix double rule, SEO refinements
+- *(core)* Import a session archive as a new local copy
+- *(rpc)* ImportSession over stdio, advertised in getState; bound the frame reader
+- *(core)* Export a session as its native JSONL, every branch
+- *(rpc)* ExportSession over stdio, advertised in getState
+- *(rpc)* GetState carries sessionId, for an export's file name
+
+### 🐛 Bug Fixes
+
+- *(ai)* Satisfy clippy pedantic gates missed before CI
+- *(tools)* Search_files glob matched the absolute path, so a bare name never hit
+
+### 💼 Other
+
+- Conclude branch at end of 2027
+- 1b export landed in both repos; what's not tested; next is 1c
+
+### 📚 Documentation
+
+- *(research)* Record first approved live MCP search and retrieval criteria
+- Reflect 0.95.0 features in README
+- *(site)* Clear deslop findings from Rho Engineering posts
+- *(rpc)* Document importSession and the import rules
+- HANDOFF-STATUS.md — where the jinn sessions/screenshots plan stands
+- *(site)* Two draft posts — the Blood window, and the benchmark that was green
+
+### 🧪 Testing
+
+- Establish offline MCP client interoperability fixture
+- *(core)* An imported unanswered tool call is stripped on resume, not executed
+- *(core)* The export flush is proved on usage rows, not entries
+
+### ⚙️ Miscellaneous Tasks
+
+- Ignore Python bytecode from research fixtures
 ## [0.95.0] - 2026-12-29
 
 ### 🚀 Features

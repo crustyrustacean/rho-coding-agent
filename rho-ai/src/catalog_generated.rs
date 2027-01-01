@@ -184,8 +184,8 @@ pub fn built_in_models() -> Vec<Model> {
                 image: false,
             },
             cost: ModelCost {
-                input: 0.5,
-                output: 1.337,
+                input: 0.40900000000000003,
+                output: 1.226,
                 cache_read: 0.015,
                 cache_write: 0.0,
             },
@@ -587,27 +587,6 @@ pub fn built_in_models() -> Vec<Model> {
                 output: 75.0,
                 cache_read: 1.5,
                 cache_write: 18.75,
-            },
-            thinking: ModelThinking {
-                supported: false,
-                format: None,
-            },
-        },
-        Model {
-            id: "anthropic/claude-opus-4.1:batch".to_string(),
-            name: "Anthropic: Claude Opus 4.1 (batch)".to_string(),
-            provider: "anthropic".to_string(),
-            context_window: 200000,
-            max_tokens: 32000,
-            input: ModelInput {
-                text: true,
-                image: true,
-            },
-            cost: ModelCost {
-                input: 7.5,
-                output: 37.5,
-                cache_read: 0.75,
-                cache_write: 9.375,
             },
             thinking: ModelThinking {
                 supported: false,
@@ -1606,15 +1585,15 @@ pub fn built_in_models() -> Vec<Model> {
             name: "DeepSeek: DeepSeek V4 Pro 0423".to_string(),
             provider: "deepseek".to_string(),
             context_window: 1048576,
-            max_tokens: 393216,
+            max_tokens: 943718,
             input: ModelInput {
                 text: true,
                 image: false,
             },
             cost: ModelCost {
-                input: 0.8899999999999999,
-                output: 1.5069,
-                cache_read: 0.19999999999999998,
+                input: 1.3,
+                output: 2.6,
+                cache_read: 0.09999999999999999,
                 cache_write: 0.0,
             },
             thinking: ModelThinking {
@@ -1654,9 +1633,9 @@ pub fn built_in_models() -> Vec<Model> {
                 image: true,
             },
             cost: ModelCost {
-                input: 0.049999999999999996,
-                output: 0.24,
-                cache_read: 0.018,
+                input: 0.13,
+                output: 0.59,
+                cache_read: 0.002,
                 cache_write: 0.0,
             },
             thinking: ModelThinking {
@@ -1669,15 +1648,15 @@ pub fn built_in_models() -> Vec<Model> {
             name: "DeepSeek: DeepSeek V4.1 Flash 1017".to_string(),
             provider: "deepseek".to_string(),
             context_window: 1048576,
-            max_tokens: 393216,
+            max_tokens: 943718,
             input: ModelInput {
                 text: true,
                 image: true,
             },
             cost: ModelCost {
-                input: 0.098,
-                output: 0.29400000000000004,
-                cache_read: 0.0029,
+                input: 0.04,
+                output: 0.3,
+                cache_read: 0.0111,
                 cache_write: 0.0,
             },
             thinking: ModelThinking {
@@ -1732,15 +1711,15 @@ pub fn built_in_models() -> Vec<Model> {
             name: "DeepSeek: DeepSeek V4.1 Flash 1214".to_string(),
             provider: "deepseek".to_string(),
             context_window: 1048576,
-            max_tokens: 943718,
+            max_tokens: 393216,
             input: ModelInput {
                 text: true,
                 image: true,
             },
             cost: ModelCost {
-                input: 0.02,
-                output: 0.09999999999999999,
-                cache_read: 0.018,
+                input: 0.15,
+                output: 0.6,
+                cache_read: 0.003,
                 cache_write: 0.0,
             },
             thinking: ModelThinking {
@@ -1753,15 +1732,15 @@ pub fn built_in_models() -> Vec<Model> {
             name: "DeepSeek: DeepSeek V4.1 Flash 1214 (batch)".to_string(),
             provider: "deepseek".to_string(),
             context_window: 1048576,
-            max_tokens: 943718,
+            max_tokens: 384000,
             input: ModelInput {
                 text: true,
                 image: true,
             },
             cost: ModelCost {
-                input: 0.023,
-                output: 0.135,
-                cache_read: 0.001,
+                input: 0.049999999999999996,
+                output: 0.15,
+                cache_read: 0.0,
                 cache_write: 0.0,
             },
             thinking: ModelThinking {
@@ -1896,27 +1875,6 @@ pub fn built_in_models() -> Vec<Model> {
             },
         },
         Model {
-            id: "google/gemini-2.5-pro-preview".to_string(),
-            name: "Google: Gemini 2.5 Pro Preview 06-05".to_string(),
-            provider: "google".to_string(),
-            context_window: 1048576,
-            max_tokens: 65536,
-            input: ModelInput {
-                text: true,
-                image: true,
-            },
-            cost: ModelCost {
-                input: 1.25,
-                output: 10.0,
-                cache_read: 0.125,
-                cache_write: 0.375,
-            },
-            thinking: ModelThinking {
-                supported: false,
-                format: None,
-            },
-        },
-        Model {
             id: "google/gemini-3-flash-preview".to_string(),
             name: "Google: Gemini 3 Flash Preview".to_string(),
             provider: "google".to_string(),
@@ -1980,52 +1938,10 @@ pub fn built_in_models() -> Vec<Model> {
             },
         },
         Model {
-            id: "google/gemini-3-pro-image-preview".to_string(),
-            name: "Google: Nano Banana Pro (Gemini 3 Pro Image Preview)".to_string(),
-            provider: "google".to_string(),
-            context_window: 65536,
-            max_tokens: 32768,
-            input: ModelInput {
-                text: true,
-                image: true,
-            },
-            cost: ModelCost {
-                input: 2.0,
-                output: 12.0,
-                cache_read: 0.19999999999999998,
-                cache_write: 0.375,
-            },
-            thinking: ModelThinking {
-                supported: false,
-                format: None,
-            },
-        },
-        Model {
             id: "google/gemini-3.1-flash-image".to_string(),
             name: "Google: Nano Banana 2 (Gemini 3.1 Flash Image)".to_string(),
             provider: "google".to_string(),
             context_window: 131072,
-            max_tokens: 58982,
-            input: ModelInput {
-                text: true,
-                image: true,
-            },
-            cost: ModelCost {
-                input: 0.5,
-                output: 3.0,
-                cache_read: 0.0,
-                cache_write: 0.0,
-            },
-            thinking: ModelThinking {
-                supported: false,
-                format: None,
-            },
-        },
-        Model {
-            id: "google/gemini-3.1-flash-image-preview".to_string(),
-            name: "Google: Nano Banana 2 (Gemini 3.1 Flash Image Preview)".to_string(),
-            provider: "google".to_string(),
-            context_window: 65536,
             max_tokens: 58982,
             input: ModelInput {
                 text: true,
@@ -2099,27 +2015,6 @@ pub fn built_in_models() -> Vec<Model> {
                 output: 0.75,
                 cache_read: 0.012499999999999999,
                 cache_write: 0.0,
-            },
-            thinking: ModelThinking {
-                supported: false,
-                format: None,
-            },
-        },
-        Model {
-            id: "google/gemini-3.1-flash-lite-preview".to_string(),
-            name: "Google: Gemini 3.1 Flash Lite Preview".to_string(),
-            provider: "google".to_string(),
-            context_window: 1048576,
-            max_tokens: 65536,
-            input: ModelInput {
-                text: true,
-                image: true,
-            },
-            cost: ModelCost {
-                input: 0.25,
-                output: 1.5,
-                cache_read: 0.024999999999999998,
-                cache_write: 0.0833333333333333,
             },
             thinking: ModelThinking {
                 supported: false,
@@ -2305,10 +2200,10 @@ pub fn built_in_models() -> Vec<Model> {
                 image: true,
             },
             cost: ModelCost {
-                input: 0.75,
-                output: 3.75,
-                cache_read: 0.075,
-                cache_write: 0.0416666666666667,
+                input: 1.5,
+                output: 7.5,
+                cache_read: 0.15,
+                cache_write: 0.0833333333333333,
             },
             thinking: ModelThinking {
                 supported: false,
@@ -2326,10 +2221,10 @@ pub fn built_in_models() -> Vec<Model> {
                 image: true,
             },
             cost: ModelCost {
-                input: 0.375,
-                output: 1.875,
-                cache_read: 0.0375,
-                cache_write: 0.0416666666666667,
+                input: 0.75,
+                output: 3.75,
+                cache_read: 0.075,
+                cache_write: 0.0833333333333333,
             },
             thinking: ModelThinking {
                 supported: false,
@@ -2347,10 +2242,10 @@ pub fn built_in_models() -> Vec<Model> {
                 image: true,
             },
             cost: ModelCost {
-                input: 0.75,
-                output: 3.75,
-                cache_read: 0.075,
-                cache_write: 0.0416666666666667,
+                input: 1.5,
+                output: 7.5,
+                cache_read: 0.15,
+                cache_write: 0.0833333333333333,
             },
             thinking: ModelThinking {
                 supported: false,
@@ -2368,10 +2263,10 @@ pub fn built_in_models() -> Vec<Model> {
                 image: true,
             },
             cost: ModelCost {
-                input: 0.375,
-                output: 1.875,
-                cache_read: 0.0375,
-                cache_write: 0.0416666666666667,
+                input: 0.75,
+                output: 3.75,
+                cache_read: 0.075,
+                cache_write: 0.0833333333333333,
             },
             thinking: ModelThinking {
                 supported: false,
@@ -2389,10 +2284,10 @@ pub fn built_in_models() -> Vec<Model> {
                 image: true,
             },
             cost: ModelCost {
-                input: 0.8250000000000001,
-                output: 4.125,
-                cache_read: 0.0825,
-                cache_write: 0.0416666666666667,
+                input: 1.6500000000000001,
+                output: 8.25,
+                cache_read: 0.165,
+                cache_write: 0.0833333333333333,
             },
             thinking: ModelThinking {
                 supported: false,
@@ -2410,10 +2305,10 @@ pub fn built_in_models() -> Vec<Model> {
                 image: true,
             },
             cost: ModelCost {
-                input: 0.375,
-                output: 1.875,
-                cache_read: 0.0375,
-                cache_write: 0.0416666666666667,
+                input: 0.75,
+                output: 3.75,
+                cache_read: 0.075,
+                cache_write: 0.0833333333333333,
             },
             thinking: ModelThinking {
                 supported: false,
@@ -2824,15 +2719,15 @@ pub fn built_in_models() -> Vec<Model> {
             name: "Google: Gemma 3 4B".to_string(),
             provider: "google".to_string(),
             context_window: 131072,
-            max_tokens: 16384,
+            max_tokens: 117964,
             input: ModelInput {
                 text: true,
                 image: true,
             },
             cost: ModelCost {
-                input: 0.049999999999999996,
-                output: 0.09999999999999999,
-                cache_read: 0.0,
+                input: 0.04,
+                output: 0.049999999999999996,
+                cache_read: 0.02,
                 cache_write: 0.0,
             },
             thinking: ModelThinking {
@@ -2851,9 +2746,9 @@ pub fn built_in_models() -> Vec<Model> {
                 image: true,
             },
             cost: ModelCost {
-                input: 0.056249999999999994,
-                output: 0.16875,
-                cache_read: 0.028124999999999997,
+                input: 0.0455,
+                output: 0.221,
+                cache_read: 0.02275,
                 cache_write: 0.0,
             },
             thinking: ModelThinking {
@@ -2893,9 +2788,9 @@ pub fn built_in_models() -> Vec<Model> {
                 image: true,
             },
             cost: ModelCost {
-                input: 0.06599999999999999,
-                output: 0.111,
-                cache_read: 0.032999999999999995,
+                input: 0.059,
+                output: 0.098,
+                cache_read: 0.029,
                 cache_write: 0.0,
             },
             thinking: ModelThinking {
@@ -3040,9 +2935,9 @@ pub fn built_in_models() -> Vec<Model> {
                 image: false,
             },
             cost: ModelCost {
-                input: 0.075,
-                output: 0.22499999999999998,
-                cache_read: 0.015,
+                input: 0.39999999999999997,
+                output: 1.2,
+                cache_read: 0.08,
                 cache_write: 0.0,
             },
             thinking: ModelThinking {
@@ -3433,15 +3328,15 @@ pub fn built_in_models() -> Vec<Model> {
             name: "Meta: Muse Glimmer 1.5".to_string(),
             provider: "meta".to_string(),
             context_window: 1048576,
-            max_tokens: 65536,
+            max_tokens: 943718,
             input: ModelInput {
                 text: true,
                 image: true,
             },
             cost: ModelCost {
-                input: 0.29,
+                input: 0.3,
                 output: 1.2,
-                cache_read: 0.039,
+                cache_read: 0.04,
                 cache_write: 0.0,
             },
             thinking: ModelThinking {
@@ -3618,27 +3513,6 @@ pub fn built_in_models() -> Vec<Model> {
             },
         },
         Model {
-            id: "microsoft/phi-4".to_string(),
-            name: "Microsoft: Phi 4".to_string(),
-            provider: "microsoft".to_string(),
-            context_window: 16384,
-            max_tokens: 14745,
-            input: ModelInput {
-                text: true,
-                image: false,
-            },
-            cost: ModelCost {
-                input: 0.07,
-                output: 0.14,
-                cache_read: 0.0,
-                cache_write: 0.0,
-            },
-            thinking: ModelThinking {
-                supported: false,
-                format: None,
-            },
-        },
-        Model {
             id: "minimax/minimax-m2.5".to_string(),
             name: "MiniMax: MiniMax M2.5".to_string(),
             provider: "minimax".to_string(),
@@ -3712,9 +3586,9 @@ pub fn built_in_models() -> Vec<Model> {
                 image: true,
             },
             cost: ModelCost {
-                input: 0.15,
-                output: 0.6,
-                cache_read: 0.015,
+                input: 0.075,
+                output: 0.3,
+                cache_read: 0.0075,
                 cache_write: 0.0,
             },
             thinking: ModelThinking {
@@ -3757,48 +3631,6 @@ pub fn built_in_models() -> Vec<Model> {
                 input: 0.7999999999999999,
                 output: 3.1,
                 cache_read: 0.049999999999999996,
-                cache_write: 0.0,
-            },
-            thinking: ModelThinking {
-                supported: false,
-                format: None,
-            },
-        },
-        Model {
-            id: "mistralai/codestral-2508".to_string(),
-            name: "Mistral: Codestral 2508".to_string(),
-            provider: "mistralai".to_string(),
-            context_window: 256000,
-            max_tokens: 204800,
-            input: ModelInput {
-                text: true,
-                image: false,
-            },
-            cost: ModelCost {
-                input: 0.3,
-                output: 0.8999999999999999,
-                cache_read: 0.03,
-                cache_write: 0.0,
-            },
-            thinking: ModelThinking {
-                supported: false,
-                format: None,
-            },
-        },
-        Model {
-            id: "mistralai/codestral-2508:batch".to_string(),
-            name: "Mistral: Codestral 2508 (batch)".to_string(),
-            provider: "mistralai".to_string(),
-            context_window: 256000,
-            max_tokens: 204800,
-            input: ModelInput {
-                text: true,
-                image: false,
-            },
-            cost: ModelCost {
-                input: 0.15,
-                output: 0.44999999999999996,
-                cache_read: 0.015,
                 cache_write: 0.0,
             },
             thinking: ModelThinking {
@@ -3901,9 +3733,9 @@ pub fn built_in_models() -> Vec<Model> {
                 image: true,
             },
             cost: ModelCost {
-                input: 0.08399999999999999,
-                output: 0.24,
-                cache_read: 0.01,
+                input: 0.16799999999999998,
+                output: 0.48,
+                cache_read: 0.02,
                 cache_write: 0.0,
             },
             thinking: ModelThinking {
@@ -3922,9 +3754,9 @@ pub fn built_in_models() -> Vec<Model> {
                 image: true,
             },
             cost: ModelCost {
-                input: 0.041999999999999996,
-                output: 0.12,
-                cache_read: 0.005,
+                input: 0.08399999999999999,
+                output: 0.24,
+                cache_read: 0.01,
                 cache_write: 0.0,
             },
             thinking: ModelThinking {
@@ -4029,7 +3861,7 @@ pub fn built_in_models() -> Vec<Model> {
             cost: ModelCost {
                 input: 0.75,
                 output: 3.75,
-                cache_read: 0.0,
+                cache_read: 0.075,
                 cache_write: 0.0,
             },
             thinking: ModelThinking {
@@ -6507,7 +6339,7 @@ pub fn built_in_models() -> Vec<Model> {
             cost: ModelCost {
                 input: 0.0296,
                 output: 0.136,
-                cache_read: 0.0,
+                cache_read: 0.0148,
                 cache_write: 0.0,
             },
             thinking: ModelThinking {
@@ -6570,7 +6402,7 @@ pub fn built_in_models() -> Vec<Model> {
             cost: ModelCost {
                 input: 0.024,
                 output: 0.112,
-                cache_read: 0.0,
+                cache_read: 0.012,
                 cache_write: 0.0,
             },
             thinking: ModelThinking {
@@ -6583,15 +6415,15 @@ pub fn built_in_models() -> Vec<Model> {
             name: "OpenAI: gpt-oss-safeguard-20b".to_string(),
             provider: "openai".to_string(),
             context_window: 131072,
-            max_tokens: 65536,
+            max_tokens: 117964,
             input: ModelInput {
                 text: true,
                 image: false,
             },
             cost: ModelCost {
-                input: 0.16999999999999998,
-                output: 0.36,
-                cache_read: 0.09,
+                input: 0.07,
+                output: 0.19999999999999998,
+                cache_read: 0.0,
                 cache_write: 0.0,
             },
             thinking: ModelThinking {
@@ -7087,15 +6919,15 @@ pub fn built_in_models() -> Vec<Model> {
             name: "Qwen: Qwen3 235B A22B Instruct 2507".to_string(),
             provider: "qwen".to_string(),
             context_window: 262144,
-            max_tokens: 235929,
+            max_tokens: 16384,
             input: ModelInput {
                 text: true,
                 image: false,
             },
             cost: ModelCost {
-                input: 0.14,
-                output: 0.7999999999999999,
-                cache_read: 0.049999999999999996,
+                input: 0.09,
+                output: 0.55,
+                cache_read: 0.0,
                 cache_write: 0.0,
             },
             thinking: ModelThinking {
@@ -7129,15 +6961,15 @@ pub fn built_in_models() -> Vec<Model> {
             name: "Qwen: Qwen3 30B A3B Instruct 2507".to_string(),
             provider: "qwen".to_string(),
             context_window: 262144,
-            max_tokens: 235929,
+            max_tokens: 65536,
             input: ModelInput {
                 text: true,
                 image: false,
             },
             cost: ModelCost {
-                input: 0.09,
-                output: 0.3,
-                cache_read: 0.0,
+                input: 0.09999999999999999,
+                output: 0.32,
+                cache_read: 0.049999999999999996,
                 cache_write: 0.0,
             },
             thinking: ModelThinking {
@@ -7219,8 +7051,8 @@ pub fn built_in_models() -> Vec<Model> {
                 image: false,
             },
             cost: ModelCost {
-                input: 0.15,
-                output: 0.6,
+                input: 0.07,
+                output: 0.28,
                 cache_read: 0.0,
                 cache_write: 0.0,
             },
@@ -7423,14 +7255,14 @@ pub fn built_in_models() -> Vec<Model> {
             name: "Qwen: Qwen3.5-27B".to_string(),
             provider: "qwen".to_string(),
             context_window: 262144,
-            max_tokens: 81920,
+            max_tokens: 65536,
             input: ModelInput {
                 text: true,
                 image: true,
             },
             cost: ModelCost {
-                input: 0.26,
-                output: 2.6,
+                input: 0.195,
+                output: 1.56,
                 cache_read: 0.0,
                 cache_write: 0.0,
             },
@@ -7591,15 +7423,15 @@ pub fn built_in_models() -> Vec<Model> {
             name: "Qwen: Qwen3.6 27B".to_string(),
             provider: "qwen".to_string(),
             context_window: 262144,
-            max_tokens: 32768,
+            max_tokens: 81920,
             input: ModelInput {
                 text: true,
                 image: true,
             },
             cost: ModelCost {
-                input: 0.44999999999999996,
+                input: 0.32,
                 output: 3.1999999999999997,
-                cache_read: 0.09999999999999999,
+                cache_read: 0.0,
                 cache_write: 0.0,
             },
             thinking: ModelThinking {
@@ -7828,9 +7660,9 @@ pub fn built_in_models() -> Vec<Model> {
                 image: true,
             },
             cost: ModelCost {
-                input: 0.16,
-                output: 2.0,
-                cache_read: 0.04,
+                input: 0.12,
+                output: 1.5,
+                cache_read: 0.03,
                 cache_write: 0.0,
             },
             thinking: ModelThinking {
@@ -7975,9 +7807,9 @@ pub fn built_in_models() -> Vec<Model> {
                 image: true,
             },
             cost: ModelCost {
-                input: 0.06,
-                output: 0.36,
-                cache_read: 0.003,
+                input: 0.02,
+                output: 0.15,
+                cache_read: 0.0,
                 cache_write: 0.0,
             },
             thinking: ModelThinking {
@@ -8074,15 +7906,15 @@ pub fn built_in_models() -> Vec<Model> {
             name: "Reflection: Beam 1.0 501B A23B".to_string(),
             provider: "reflection".to_string(),
             context_window: 1048576,
-            max_tokens: 131072,
+            max_tokens: 943718,
             input: ModelInput {
                 text: true,
                 image: false,
             },
             cost: ModelCost {
-                input: 0.125,
-                output: 0.39999999999999997,
-                cache_read: 0.015,
+                input: 0.26,
+                output: 1.0,
+                cache_read: 0.04,
                 cache_write: 0.0,
             },
             thinking: ModelThinking {
@@ -8188,6 +8020,27 @@ pub fn built_in_models() -> Vec<Model> {
                 input: 0.19999999999999998,
                 output: 0.6,
                 cache_read: 0.02,
+                cache_write: 0.0,
+            },
+            thinking: ModelThinking {
+                supported: false,
+                format: None,
+            },
+        },
+        Model {
+            id: "river/river-1-base".to_string(),
+            name: "River: River-1 Base".to_string(),
+            provider: "river".to_string(),
+            context_window: 1048576,
+            max_tokens: 131072,
+            input: ModelInput {
+                text: true,
+                image: false,
+            },
+            cost: ModelCost {
+                input: 0.5,
+                output: 2.5,
+                cache_read: 0.049999999999999996,
                 cache_write: 0.0,
             },
             thinking: ModelThinking {
@@ -8389,7 +8242,7 @@ pub fn built_in_models() -> Vec<Model> {
             name: "StepFun: Step 5".to_string(),
             provider: "stepfun".to_string(),
             context_window: 1048576,
-            max_tokens: 64000,
+            max_tokens: 943718,
             input: ModelInput {
                 text: true,
                 image: true,
@@ -8515,15 +8368,15 @@ pub fn built_in_models() -> Vec<Model> {
             name: "Tencent: Hy4 flash".to_string(),
             provider: "tencent".to_string(),
             context_window: 1048576,
-            max_tokens: 471859,
+            max_tokens: 943718,
             input: ModelInput {
                 text: true,
                 image: true,
             },
             cost: ModelCost {
-                input: 0.035,
-                output: 0.14049999999999999,
-                cache_read: 0.0015,
+                input: 0.049999999999999996,
+                output: 0.19999999999999998,
+                cache_read: 0.003,
                 cache_write: 0.0,
             },
             thinking: ModelThinking {
@@ -8704,15 +8557,15 @@ pub fn built_in_models() -> Vec<Model> {
             name: "Thinking Machines: Inkling 2 Small".to_string(),
             provider: "thinkingmachines".to_string(),
             context_window: 1048576,
-            max_tokens: 943718,
+            max_tokens: 40960,
             input: ModelInput {
                 text: true,
                 image: true,
             },
             cost: ModelCost {
-                input: 0.15,
-                output: 0.5,
-                cache_read: 0.03,
+                input: 0.19,
+                output: 1.5,
+                cache_read: 0.0,
                 cache_write: 0.0,
             },
             thinking: ModelThinking {
@@ -9340,9 +9193,9 @@ pub fn built_in_models() -> Vec<Model> {
                 image: false,
             },
             cost: ModelCost {
-                input: 0.62,
-                output: 2.42,
-                cache_read: 0.14,
+                input: 0.065,
+                output: 5.2,
+                cache_read: 0.055,
                 cache_write: 0.0,
             },
             thinking: ModelThinking {
@@ -9361,9 +9214,9 @@ pub fn built_in_models() -> Vec<Model> {
                 image: false,
             },
             cost: ModelCost {
-                input: 0.44999999999999996,
-                output: 2.0,
-                cache_read: 0.0,
+                input: 0.07740000000000001,
+                output: 1.554,
+                cache_read: 0.0765,
                 cache_write: 0.0,
             },
             thinking: ModelThinking {
@@ -9553,6 +9406,27 @@ pub fn built_in_models() -> Vec<Model> {
                 input: 1.4,
                 output: 4.4,
                 cache_read: 0.26,
+                cache_write: 0.0,
+            },
+            thinking: ModelThinking {
+                supported: false,
+                format: None,
+            },
+        },
+        Model {
+            id: "z-ai/glm-5.4:tee".to_string(),
+            name: "Z.ai: GLM 5.4 (TEE)".to_string(),
+            provider: "z-ai".to_string(),
+            context_window: 262144,
+            max_tokens: 131072,
+            input: ModelInput {
+                text: true,
+                image: true,
+            },
+            cost: ModelCost {
+                input: 1.4,
+                output: 4.4,
+                cache_read: 0.25998,
                 cache_write: 0.0,
             },
             thinking: ModelThinking {

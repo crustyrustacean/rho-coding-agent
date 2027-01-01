@@ -408,7 +408,7 @@
   "info": {
     "description": "Headless coding agent — JSON-RPC 2.0 protocol over stdin/stdout. Diagnostic output goes to stderr.",
     "title": "rho",
-    "version": "0.95.1"
+    "version": "0.95.2"
   },
   "methods": [
     {
@@ -605,6 +605,11 @@
               "type": "string"
             },
             "provider": {
+              "type": "string"
+            },
+            "sessionId": {
+              "default": "",
+              "description": "The active session's id, as the session file's name and `exportSession`\ncarry it. Additive, so a client can suggest a file name for an export.",
               "type": "string"
             }
           },
