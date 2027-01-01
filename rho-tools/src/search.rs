@@ -101,17 +101,15 @@ impl SearchFiles {
             .hidden(true)
             .require_git(false);
         if let Some(g) = glob {
-            let compiled = GlobBuilder::new(g)
-                .literal_separator(false)
-                .build()
-                .map_err(|e| ToolError::Internal {
-                    message: format!("invalid glob '{g}': {e}"),
-                })?
-                .compile_matcher();
+            let compiled = compile_scope_glob(g)?;
+            // `filter_entry` wants a `'static` closure, so it cannot borrow
+            // `scope`: it owns a copy of it instead.
+            let scope = scope.to_path_buf();
             walker_builder.filter_entry(move |entry| {
                 // Let directories through so the walk can descend; filter
                 // only files.
-                entry.file_type().is_none_or(|ft| ft.is_dir()) || compiled.is_match(entry.path())
+                entry.file_type().is_none_or(|ft| ft.is_dir())
+                    || compiled.is_match(scope_relative(entry.path(), &scope))
             });
         }
 
@@ -169,6 +167,42 @@ impl SearchFiles {
         }
         Ok(lines)
     }
+}
+
+/// Compile the `glob` argument of `search_files` to match paths relative to
+/// the search scope, with `/` separators.
+///
+/// A glob with no `/` in it (`main.rs`, `*.rs`) names a file, wherever it
+/// is, so it is matched against the file at any depth. A glob with a `/`
+/// (`src/*.rs`) names a path, so it is anchored to the search scope. This
+/// is the rule `rg -g` follows, and it is what makes a bare file name
+/// find a nested file.
+///
+/// # Errors
+///
+/// [`ToolError::Internal`] when the glob does not parse.
+fn compile_scope_glob(glob: &str) -> std::result::Result<globset::GlobMatcher, ToolError> {
+    let pattern = if glob.contains('/') {
+        glob.to_owned()
+    } else {
+        format!("**/{glob}")
+    };
+    GlobBuilder::new(&pattern)
+        .literal_separator(false)
+        .build()
+        .map(|g| g.compile_matcher())
+        .map_err(|e| ToolError::Internal {
+            message: format!("invalid glob '{glob}': {e}"),
+        })
+}
+
+/// A path relative to `scope`, with `/` separators: the form a caller sees
+/// results in and writes a glob against.
+fn scope_relative(path: &Path, scope: &Path) -> String {
+    path.strip_prefix(scope)
+        .unwrap_or(path)
+        .to_string_lossy()
+        .replace('\\', "/")
 }
 
 /// Sink collecting matches for one file into `path:line: text` lines.
@@ -235,6 +269,8 @@ impl Tool for SearchFiles {
          PREFER this over run_command with grep/Select-String for finding where \
          code, symbols, strings, or TODOs live — it is sandbox-safe, faster, \
          and returns structured results. \
+         The glob filter takes a file name at any depth ('search.rs', '*.rs') \
+         or a path relative to path ('src/*.rs'). \
          Regex notes: no look-around (lookahead/lookbehind) support; set \
          ignore_case=true instead of using (?i)."
     }
@@ -253,7 +289,7 @@ impl Tool for SearchFiles {
                 },
                 "glob": {
                     "type": "string",
-                    "description": "Optional glob filter for files to search, e.g. '*.rs'."
+                    "description": "Optional glob filter for files to search. A glob with no '/' (e.g. '*.rs', 'search.rs') matches the file name at any depth; a glob with a '/' (e.g. 'src/*.rs') is relative to the search scope."
                 },
                 "ignore_case": {
                     "type": "boolean",

@@ -160,6 +160,40 @@ async fn search_files_glob_filter() {
     assert!(!text.contains("readme.md"), "glob not applied:\n{text}");
 }
 
+// Regression: the glob used to be matched against the file's full path, so a
+// bare filename (`"search.rs"`) or an anchored `"^foo$"` never matched and the
+// tool answered "No matches" on a file that plainly had them. The glob is
+// matched against the path relative to the search scope, the way rg -g does.
+#[tokio::test]
+async fn search_files_glob_matches_relative_path_not_just_extension() {
+    let (_dir, sandbox) = fixture();
+    let tool = SearchFiles::new(sandbox.clone());
+
+    // A bare file name finds a nested file.
+    let out = tool
+        .execute(
+            json!({"pattern": "needle", "glob": "main.rs"}),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    let text = immediate_output(&out);
+    assert!(text.contains("src/main.rs:2:"), "bare name missed:\n{text}");
+    assert!(!text.contains("lib.rs"), "glob not applied:\n{text}");
+
+    // A directory-qualified glob still narrows to that directory.
+    let out = tool
+        .execute(
+            json!({"pattern": "needle", "glob": "src/*.rs"}),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    let text = immediate_output(&out);
+    assert!(text.contains("src/main.rs"), "got:\n{text}");
+    assert!(!text.contains("readme.md"), "glob not applied:\n{text}");
+}
+
 #[tokio::test]
 async fn search_files_path_scoping() {
     let (_dir, sandbox) = fixture();
