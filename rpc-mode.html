@@ -212,6 +212,8 @@
 <tr><td><code>listSessions</code></td><td>—</td><td>List previous sessions for project</td></tr>
 <tr><td><code>compact</code></td><td>—</td><td>Trigger context compaction</td></tr>
 <tr><td><code>resumeSession</code></td><td><code>{path: string}</code></td><td>Resume a previous session from JSONL</td></tr>
+<tr><td><code>importSession</code></td><td><code>{jsonl: string}</code></td><td>Import a session archive as a NEW local copy for this project; returns <code>{sessionId, entryCount, path}</code>. Only on a rho that reports <code>features.sessionTransfer</code> in <code>getState</code></td></tr>
+<tr><td><code>exportSession</code></td><td>—</td><td>Export the active session as its native JSONL, every branch; returns <code>{sessionId, jsonl, entryCount}</code>. Idle only; refused for an ephemeral session, a torn file or one past <code>limits.maxExportBytes</code>. Only on a rho that reports <code>features.sessionExport</code> in <code>getState</code></td></tr>
 <tr><td><code>newSession</code></td><td>—</td><td>Start a fresh session (preserves model, provider, tools)</td></tr>
 <tr><td><code>listTools</code></td><td>—</td><td>List registered tools with schemas and risk levels</td></tr>
 <tr><td><code>fork</code></td><td>—</td><td>Fork the session: create a new branch cursor (the previously active cursor stays active)</td></tr>
@@ -299,6 +301,42 @@ context budget, so it can omit or shorten messages present in <code>getHistory</
 <p><code>getSessionStats.apiUsage</code> counts recorded requests once across all branches, not just the active context. <code>totalCost</code> is the known USD subtotal (provider charges or estimates at request time). <code>historyIncomplete</code> warns of missing history, including sessions started before format v3. <code>unpricedRequests</code> counts recorded requests without a price; free requests do not increment it. A new session starts from zero. Older clients may not display these indicators.</p>
 <p>New session files use JSONL v3. Resuming a v1/v2 file preserves its original header and appends <code>Usage</code> records as requests complete. Older builds may not read files containing those records; back up sessions before downgrading.</p>
 <p>Use <code>getSessionStats</code> to monitor context usage and <code>compact</code> to free space when the context fills up.</p>
+<h3 id="importing-a-session"><a class="header" href="#importing-a-session">Importing a session</a></h3>
+<p><code>importSession</code> takes a whole JSONL archive as one string and publishes it as a
+new session in this project's store: a fresh session id and file name, the
+current working directory, no link back to the archive's origin. The records,
+their order, the branch tree, cursors, resolutions and usage history are kept
+as they were; nothing in them is re-executed, and no provider is called. The
+original archive is not modified. Importing the same archive twice makes two
+independent copies.</p>
+<p>The archive is validated whole before anything is written: UTF-8 JSONL, one
+header of a supported format version, unique entry ids, a tree whose links
+resolve and whose order is the native one, cursors and resolutions that point
+at real entries. Unlike loading a local session after a crash, import does not
+recover from a damaged record - a bad archive is refused naming the record
+(<code>invalid session archive: record N ...</code>) and nothing is published. Records
+the current build cannot represent, and a pending tool call at the end, are
+refused the same way. Importing is refused while a turn is running.</p>
+<p><code>getState</code> advertises the feature (<code>features.sessionTransfer</code>) and the largest
+archive it takes (<code>limits.maxImportBytes</code>, 16 MiB); an archive past it is
+refused without being read whole. The path returned is the one <code>listSessions</code>
+reports, so a client can select the copy by it.</p>
+<h3 id="exporting-a-session"><a class="header" href="#exporting-a-session">Exporting a session</a></h3>
+<p><code>exportSession</code> takes no params: the active session is the one to export, and
+the client owns where the text goes (the common Save dialog, in rho-win32).
+The result's <code>jsonl</code> is the session's file whole - every record in the order
+written, trunk and every detour, resolutions, cursors and usage - not the
+active context, and nothing regenerated, so an <code>importSession</code> of it
+reproduces the tree. The session itself is not modified beyond a flush it
+needed anyway.</p>
+<p>A turn queued ahead of an export runs first (the RPC worker is serial), so
+the session is idle by the time the export reads it. Refused, without
+content: an ephemeral session (<code>--ephemeral</code>; no file), a file past
+<code>limits.maxExportBytes</code> (16 MiB, the same figure as import), and a torn file</p>
+<ul>
+<li>a last record cut mid-write names the record and is never exported as if
+whole. <code>getState</code> advertises <code>features.sessionExport</code>.</li>
+</ul>
 <h2 id="branch-management"><a class="header" href="#branch-management">Branch management</a></h2>
 <p>A session file hosts a <strong>roster of cursors</strong> — one per branch. <code>fork</code> creates a new cursor at the current leaf; the previously active cursor remains active, so forking creates a branch but does not switch to it. Cursors persist as <code>Cursor</code> lines in the session JSONL, so <code>listBranches</code> reports branches from previous runs too, in creation order.</p>
 <div class="table-wrapper"><table><thead><tr><th>Method</th><th>Params</th><th>Result</th></tr></thead><tbody>
