@@ -943,8 +943,9 @@ mod tests {
             .unwrap();
         forked.append_assistant_message(ChatMessage::assistant_text("answer on the detour"));
         session.append_assistant_message(ChatMessage::assistant_text("answer on the trunk"));
-        session.accumulate_usage(&rho_ai::StreamUsage::new(100, 25).with_cost(0.25));
-        // Deliberately NOT flushed: export must flush before it reads.
+        // No usage row and deliberately NOT flushed: usage has its own test
+        // below, and entries auto-flush on append anyway - so what the
+        // whole-file test pins is "every branch, in order".
         session
     }
 
@@ -981,12 +982,41 @@ mod tests {
             "the branch's name travels: {jsonl}"
         );
         assert!(
-            jsonl.contains("\"type\":\"Usage\""),
-            "usage history travels: {jsonl}"
-        );
-        assert!(
             jsonl.contains("\"Summarized\""),
             "the resolution change travels: {jsonl}"
+        );
+    }
+
+    /// Entries auto-flush on append, so they are a weak witness for "export
+    /// flushes first". Usage rows do NOT auto-flush: `accumulate_usage`
+    /// appends to the in-memory ledger and nothing else. An export that
+    /// skipped the flush would lose the last turn's accounting.
+    #[test]
+    fn export_flushes_the_usage_rows_nothing_else_would_have_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut session = live_session(dir.path());
+        session.flush().unwrap();
+        let path = session.save_path().unwrap();
+        let before = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            !before.contains("\"type\":\"Usage\""),
+            "precondition: no usage row on disk yet: {before}"
+        );
+        session.accumulate_usage(&rho_ai::StreamUsage::new(7, 3).with_cost(0.07));
+        let still = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(
+            still, before,
+            "precondition: accumulate_usage does not flush"
+        );
+
+        let jsonl = export_session(&mut session).unwrap();
+        assert!(
+            jsonl.contains("\"type\":\"Usage\""),
+            "the usage row is in the export: {jsonl}"
+        );
+        assert!(
+            jsonl.contains("\"input_tokens\":7"),
+            "the row that was only in memory: {jsonl}"
         );
     }
 
